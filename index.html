@@ -315,7 +315,7 @@ async function recStart(){
   const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
   const type=pickType(),opt={audioBitsPerSecond:32000};if(type)opt.mimeType=type;
   R.mr=new MediaRecorder(stream,opt);
-  R.chunks=[];R.ms=0;R.blob=null;R.saved='';if(R.url)URL.revokeObjectURL(R.url);R.url='';
+  R.chunks=[];R.ms=0;R.blob=null;R.saved='';S.sum=null;S.trUrl='';R.sumErr='';if(R.url)URL.revokeObjectURL(R.url);R.url='';
   R.mr.ondataavailable=e=>{if(e.data&&e.data.size)R.chunks.push(e.data)};
   R.mr.onstop=()=>{
    const mt=R.mr.mimeType||type||'audio/webm';
@@ -353,15 +353,55 @@ function renderRecSum(){
   ${has?`<button class="mainbtn" id="recSave"${R.saved||R.busy?' disabled':''}>${R.saved?'드라이브에 저장됨':R.busy?'저장 중…':'드라이브에 저장'}</button>`:''}
   <label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer;position:relative">녹음 파일 올리기<input type="file" id="recFile" accept="audio/*,.m4a,.mp3,.wav,.3gp,.aac,.webm" style="position:absolute;width:1px;height:1px;opacity:0"></label>
  </div>
- <p class="note" id="recSaveMsg">${R.saved?`저장 위치: <a href="${esc(R.saved)}" target="_blank" rel="noopener">드라이브에서 열기</a>`:has?'저장된 녹음은 6단계 내부 보고(글로 바꾸기·요약)에 씁니다.':''}</p>`;
+ <p class="note" id="recSaveMsg">${R.saved?`저장 위치: <a href="${esc(R.saved)}" target="_blank" rel="noopener">드라이브에서 열기</a>`:has?'드라이브에 저장하면 글로 바꾸고 요약할 수 있습니다.':''}</p>
+ ${R.saved?`<div class="row"><button class="mainbtn" id="recSum2"${R.sumBusy?' disabled':''}>${R.sumBusy?esc(R.sumStep):S.sum?'다시 요약하기':'글로 바꾸고 요약하기'}</button></div><p class="note">이름, 숫자는 잘못 받아 적힐 수 있습니다. 요약을 꼭 읽고 고쳐 주세요.</p>`:''}
+ ${R.sumErr?`<div class="warn">${esc(R.sumErr)}</div>`:''}
+ ${S.sum?renderSummary():''}`;
+}
+function renderSummary(){
+ const s=S.sum,li=a=>a&&a.length?'<ul style="margin:4px 0 0;padding-left:1.2em">'+a.join('')+'</ul>':'<p class="note" style="margin:4px 0 0">없음</p>';
+ return `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+  <h2 style="margin:0 0 6px">상담 요약</h2><p style="margin:0 0 12px">${esc(s.summary)}</p>
+  <b>니즈 (약사 표현 그대로)</b>${li(s.needs.map(n=>`<li>${esc(n.area)}: "${esc(n.quote)}"</li>`))}
+  <p style="margin:12px 0 0"><b>반응과 가맹 가능성: ${esc(s.reaction.likelihood)}</b><br>${esc(s.reaction.reason)}</p>
+  <p style="margin:12px 0 0"><b>약사의 질문과 답변</b></p>${li(s.qna.map(x=>`<li>Q. ${esc(x.q)}<br>A. ${esc(x.a)}</li>`))}
+  <p style="margin:12px 0 0"><b>다음 액션·후속 일정</b></p>${li(s.next_actions.map(x=>`<li>${esc(x.action)}${x.when?' ('+esc(x.when)+')':''}</li>`))}
+  ${s.check_items.length?`<div class="warn"><b>다시 확인할 것</b>${li(s.check_items.map(x=>`<li>${esc(x)}</li>`))}</div>`:''}
+  <div class="row"><button class="ghost" id="fillBlank">인터뷰 빈칸 채우기</button>${S.trUrl?`<a class="ghost" href="${esc(S.trUrl)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">전사본 열기</a>`:''}</div>
+  <p class="note" id="fillMsg">보고문과 브리핑 초안에 요약이 들어갔습니다.</p>
+ </div>`;
+}
+async function runSummary(){
+ const m=/\/d\/([A-Za-z0-9_-]+)/.exec(R.saved||'');if(!m)return;
+ R.sumBusy=true;R.sumErr='';R.sumStep='글로 바꾸는 중… (1~2분)';renderRecSum();
+ try{
+  const tr=await api('transcribeRecording',[m[1]]);
+  S.trUrl=tr.url;R.sumStep='요약하는 중…';renderRecSum();
+  const ctx={약사명:$('pname').value,약국명:storeName(),지역:$('sido').value,갈래:branch()||'',평수:$('py').value,주력처방처:$('loc').value};
+  S.sum=await api('summarizeTranscript',[tr.text,ctx]);
+ }catch(er){R.sumErr=er.message}
+ R.sumBusy=false;renderSum();
+}
+function fillBlanks(){
+ const p=S.sum.profile,n=v=>String(v||'').replace(/[^0-9.]/g,''),put=(id,v)=>{if(v&&!$(id).value.trim()){$(id).value=v;return 1}return 0};
+ let c=0;
+ c+=put('yrs',n(p.pharmacist_years));c+=put('opyrs',n(p.operating_years));c+=put('school',p.school);c+=put('py',n(p.size_pyeong));
+ if(!$('loc').value&&p.main_prescriber){const o=[...$('loc').options].find(o=>o.value&&p.main_prescriber.indexOf(o.value)>=0);if(o){$('loc').value=o.value;c++}}
+ if(!S.age&&p.age_band){const a=AGES.find(x=>p.age_band.indexOf(x.replace(' 이상',''))>=0);if(a){S.age=a;[...$('age').children].forEach(x=>x.classList.toggle('sel',x.textContent===a));c++}}
+ S.sum.needs.forEach(x=>{if(NEEDS.includes(x.area)&&!S.needs.has(x.area)){S.needs.add(x.area);c++}});
+ [...$('needs').children].forEach(b=>b.classList.toggle('sel',S.needs.has(b.textContent)));
+ if(!$('needtext').value.trim()&&S.sum.needs.length){$('needtext').value=S.sum.needs.map(x=>x.quote).join(' / ');c++}
+ renderSum();$('fillMsg').textContent=c?`빈칸 ${c}곳을 채웠습니다. 이미 입력한 칸은 바꾸지 않았습니다.`:'채울 빈칸이 없습니다.';
 }
 $('recSum').onchange=e=>{
  const f=e.target.files&&e.target.files[0];if(!f)return;
  if(R.url)URL.revokeObjectURL(R.url);
- R.blob=f;R.name=f.name;R.ms=0;R.url=URL.createObjectURL(f);R.saved='';R.st='done';renderRec();renderRecSum();
+ R.blob=f;R.name=f.name;R.ms=0;R.url=URL.createObjectURL(f);R.saved='';S.sum=null;S.trUrl='';R.sumErr='';R.st='done';renderRec();renderRecSum();
 };
 const readB64=blob=>new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=()=>no(fr.error);fr.readAsDataURL(blob)});
 $('recSum').onclick=async e=>{
+ if(e.target.closest('#recSum2')){if(!R.sumBusy)runSummary();return}
+ if(e.target.closest('#fillBlank')){fillBlanks();return}
  if(!e.target.closest('#recSave')||R.saved||R.busy||!R.blob)return;
  const f=R.blob,CH=2*1024*1024; /* 256KB의 배수 */
  R.busy=true;renderRecSum();
@@ -519,7 +559,7 @@ function renderSum(){
  S.title=title;S.cmp=cmp;
  renderFollow();
  renderRecSum();
- $('kakao').value=`[가맹상담 보고] ${title}\n\n1. 기본: ${br} / ${S.kind!=null?KINDS[S.kind][0]:'-'} / ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / ${$('phone').value||'연락처 -'}\n2. 약국: ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 보여 준 자료: 사진 ${shot.length}컷 합성 예시, ${cmp}\n5. 결과: ${S.result||'(선택 전)'}${S.result&&S.result!=='가입'?' / 재접촉 '+(S.when||'-'):''}\n6. 반응과 가맹 가능성: \n7. 다음 액션·후속 일정: `;
+ $('kakao').value=`[가맹상담 보고] ${title}\n\n1. 기본: ${br} / ${S.kind!=null?KINDS[S.kind][0]:'-'} / ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / ${$('phone').value||'연락처 -'}\n2. 약국: ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 보여 준 자료: 사진 ${shot.length}컷 합성 예시, ${cmp}\n5. 결과: ${S.result||'(선택 전)'}${S.result&&S.result!=='가입'?' / 재접촉 '+(S.when||'-'):''}\n6. 반응과 가맹 가능성: ${S.sum?S.sum.reaction.likelihood+' / '+S.sum.reaction.reason:''}\n7. 다음 액션·후속 일정: ${S.sum?S.sum.next_actions.map(x=>x.action+(x.when?' ('+x.when+')':'')).join(', '):''}${S.sum?'\n\n[상담 요약]\n'+S.sum.summary+(S.sum.qna.length?'\n\n[약사 질문]\n'+S.sum.qna.map(x=>'Q. '+x.q+'\nA. '+x.a).join('\n'):''):''}`;
 }
 const RES=[['가입','줌코칭 브리핑 초안, 회원 이력 기록'],['미가입','인바운드 리스트 저장, 문자 초안'],['보류','재접촉 시기 지정, 문자 초안']];
 const WHEN=['1개월 후','3개월 후','6개월 후','다음 HIC·개국플랜세미나'];
@@ -531,7 +571,7 @@ function renderFollow(){
  const nm=$('pname').value.trim()||'OOO', st=$('staff').value.trim()||'OOO', need=[...S.needs][0]||'약국 운영';
  if(!S.result){$('follow').innerHTML='<p class="note">결과를 고르면 7단계 후속 활용 초안이 만들어집니다.</p>';return}
  if(S.result==='가입'){
-  const mail=`받는 사람: 김성일 고문님 (kimyaksa@hubase.kr)\n제목: [줌코칭 사전 브리핑] ${S.title}\n\n고문님, 가맹상담을 마치고 가입한 약국의 상담 내용을 전달드립니다.\n\n1. 약국 현황: ${branch()||'-'} / ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n2. 약사: ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / 운영 ${$('opyrs').value||'-'}년차\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 상담 때 보여 준 자료: ${S.cmp}\n5. 담당자 메모: \n\n상담 담당 ${st} 드림`;
+  const mail=`받는 사람: 김성일 고문님 (kimyaksa@hubase.kr)\n제목: [줌코칭 사전 브리핑] ${S.title}\n\n고문님, 가맹상담을 마치고 가입한 약국의 상담 내용을 전달드립니다.\n\n1. 약국 현황: ${branch()||'-'} / ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n2. 약사: ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / 운영 ${$('opyrs').value||'-'}년차\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 상담 때 보여 준 자료: ${S.cmp}\n5. 상담 요약: ${S.sum?S.sum.summary:''}\n6. 담당자 메모: \n\n상담 담당 ${st} 드림`;
   $('follow').innerHTML=`<p class="note">마이휴베이스 회원 이력에 상담 기록을 저장합니다 (메뉴 연결 예정). 아래 브리핑은 담당자가 확인한 뒤 회사 메일로 직접 보냅니다.</p><textarea id="fmail" style="min-height:230px;margin-top:10px">${esc(mail)}</textarea><div class="row"><button class="mainbtn" data-copy="fmail">브리핑 복사</button></div>`;
   return;
  }
