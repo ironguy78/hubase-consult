@@ -161,6 +161,14 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 .spin{width:28px;height:28px;border:3px solid rgba(0,0,0,.15);border-top-color:var(--red);border-radius:50%;animation:r 1s linear infinite;margin:0 auto 8px}
 @keyframes r{to{transform:rotate(1turn)}}
 .cases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px}
+.cstrip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.cimg{flex:0 0 min(78%,420px);scroll-snap-align:start;border:0;padding:0;border-radius:12px;overflow:hidden;cursor:zoom-in;background:var(--bg);aspect-ratio:4/3}
+.cimg img{width:100%;height:100%;object-fit:cover;display:block}
+#light{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.9);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
+#light img{max-width:100%;max-height:calc(100vh - 110px);object-fit:contain;border-radius:8px}
+#light .lbar{display:flex;align-items:center;gap:12px;color:#fff}
+#light button{min-width:48px;min-height:48px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:none;color:#fff;font-size:22px;cursor:pointer;padding:0 14px}
+#light [data-x]{font-size:16px}
 .cases svg{width:100%;height:auto;display:block;border-radius:12px;background:light-dark(#eef1f4,#23272b)}
 .mainbtn{background:var(--red);color:#fff;border:0;border-radius:999px;padding:13px 22px;min-height:48px;font-weight:700;cursor:pointer}
 </style>
@@ -486,14 +494,42 @@ function caseSvg(i){
  if(i===1)return `<svg viewBox="0 0 320 220" role="img" aria-label="내부 예시 그림"><rect width="320" height="220" fill="#fafafa"/><polygon points="0,170 320,170 320,220 0,220" fill="#e7e2dc"/><rect x="10" y="40" width="70" height="130" fill="#fff" stroke="#ddd"/><rect x="240" y="40" width="70" height="130" fill="#fff" stroke="#ddd"/>${[60,85,110,135].map(y=>`<rect x="16" y="${y}" width="58" height="14" fill="#9fc5e8"/><rect x="246" y="${y}" width="58" height="14" fill="#f4b6b6"/>`).join('')}<rect x="110" y="120" width="120" height="50" rx="6" fill="#fff" stroke="#ccc"/><rect x="128" y="132" width="84" height="8" rx="3" fill="${red}"/><rect x="214" y="60" width="16" height="110" fill="${red}"/><rect x="40" y="14" width="240" height="8" rx="4" fill="#fff" stroke="#e5e5e5"/></svg>`;
  return `<svg viewBox="0 0 320 220" role="img" aria-label="진열 예시 그림"><rect width="320" height="220" fill="#fff"/><rect x="20" y="16" width="120" height="22" rx="4" fill="#444"/><rect x="30" y="23" width="60" height="8" rx="3" fill="#fff"/>${[48,88,128,168].map((y,k)=>`<rect x="12" y="${y+28}" width="296" height="4" fill="#ddd"/>`+Array.from({length:14},(_,j)=>`<rect x="${16+j*21}" y="${y}" width="17" height="28" rx="2" fill="${['#e3192b','#2f7bd1','#f2b705','#2aa57a','#8a63d2','#f07c2a'][(j+k)%6]}"/>`).join('')).join('')}</svg>`;
 }
+/* ===== B1·B2 사례 사진: 서버의 '사례' 폴더에서 장면별로 받아 옴 ===== */
+let CASE=null,caseLoading=false;
+function renderCases(){
+ const box=$('simB');
+ if(!CASE){
+  box.innerHTML='<div class="card" style="margin:0;grid-column:1/-1"><div class="spin"></div><p class="note" style="margin:0;text-align:center">사례 사진을 불러오는 중입니다</p></div>';
+  if(!caseLoading){caseLoading=true;
+   api('getCasePhotos',[]).then(r=>{CASE=r}).catch(er=>{CASE={error:er.message,scenes:[]}}).finally(()=>{caseLoading=false;if(S.step===3)renderSim()});
+  }
+  return;
+ }
+ const sc=CASES.map((c,i)=>{
+  const got=(CASE.scenes||[])[i]||{photos:[]};
+  const strip=got.photos.length
+   ?`<div class="cstrip">${got.photos.map((p,k)=>`<button class="cimg" data-s="${i}" data-k="${k}" aria-label="${c[0]} 사례 ${k+1} 크게 보기"><img src="${p.src}" alt="${c[0]} 사례 ${k+1}" loading="lazy"></button>`).join('')}</div>`
+   :`<div style="max-width:320px">${caseSvg(i)}</div><p class="note">아직 이 장면의 사례 사진이 없습니다.</p>`;
+  return `<div class="card" style="margin:0;grid-column:1/-1"><h2 style="margin:0 0 4px">${c[0]}</h2><p class="note" style="margin:0 0 10px">${c[1]}${got.photos.length?' · '+got.photos.length+'장':''}</p>${strip}</div>`;
+ }).join('');
+ box.innerHTML=(CASE.error?`<div class="warn" style="grid-column:1/-1">사례 사진을 불러오지 못했습니다: ${esc(CASE.error)}</div>`:'')+sc;
+}
+$('simB').onclick=e=>{const b=e.target.closest('.cimg');if(b)openLight(+b.dataset.s,+b.dataset.k)};
+function openLight(s,k){
+ const list=CASE.scenes[s].photos;let d=$('light');
+ if(!d){d=document.createElement('div');d.id='light';document.body.appendChild(d)}
+ const draw=()=>{d.innerHTML=`<img src="${list[k].src}" alt="${CASES[s][0]} 사례 ${k+1}"><div class="lbar"><button data-m="-1" aria-label="이전 사진">‹</button><span>${CASES[s][0]} ${k+1} / ${list.length}</span><button data-m="1" aria-label="다음 사진">›</button><button data-x aria-label="닫기">닫기</button></div>`};
+ draw();d.style.display='flex';
+ d.onclick=e=>{const m=e.target.closest('[data-m]');if(m){k=(k+ +m.dataset.m+list.length)%list.length;draw();return}if(e.target.closest('[data-x]')||e.target===d)d.style.display='none'};
+}
 function renderSim(){
  const br=branch();
  $('simA').classList.toggle('hide',br!=='A');$('simB').classList.toggle('hide',br==='A'||!br);
  if(!br){$('simLead').textContent='인터뷰 화면에서 개국 형태를 먼저 골라 주세요.';return}
  if(br!=='A'){
   $('simTitle').textContent='휴베이스 표준 콘셉트 사례';
-  $('simLead').textContent='약국 사진 아카이브의 실제 사례 사진을 장면별로 보여 줍니다. 시제품에서는 그림으로 자리만 표시합니다.';
-  $('simB').innerHTML=CASES.map((c,i)=>`<div class="card" style="margin:0">${caseSvg(i)}<h2 style="margin:12px 0 2px">${c[0]}</h2><p class="note" style="margin:0">${c[1]}</p></div>`).join('');
+  $('simLead').textContent='실제로 시공한 휴베이스 약국 사진입니다. 사진을 누르면 크게 볼 수 있습니다.';
+  renderCases();
   return;
  }
  $('simTitle').textContent='사진 시뮬레이션';
