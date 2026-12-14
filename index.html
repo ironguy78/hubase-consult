@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>휴베이스 가맹상담 에이전트</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.css">
+<style>
+/* VOICE: 현장 상담 도구, 차분하고 또렷하게. 약사 앞에서 보여 주는 화면
+   IDEA: 휴베이스 표준 간판처럼 흰 바탕에 빨간 십자 포인트
+   PICTURE: 단계마다 크게 보이는 작업 영역(촬영 칸, 범위 막대)
+   COLOUR and TYPE: 흰색 / 먹색 / 휴베이스 빨강, Pretendard
+   LAYOUT: 상단 단계 탭, 가운데 한 열 작업 영역, 하단 이전·다음 */
+:root{color-scheme:light dark;--bg:light-dark(#f6f5f3,#141414);--card:light-dark(#fff,#1e1e1e);--ink:light-dark(#1b1b1b,#f1f1f1);--mute:light-dark(#6b6b6b,#a5a5a5);--line:light-dark(#e4e2de,#333);--red:#e3192b;--redsoft:light-dark(#fdeced,#3a1518)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top{display:flex;align-items:center;gap:12px;padding:14px max(4vw,16px);max-width:1100px;margin:auto}
+.logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:19px}
+.logo svg{flex:none}
+.top small{color:var(--mute);margin-left:auto;font-size:13px}
+.recbox{display:flex;align-items:center;gap:6px;flex:none}
+.recbox button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px;min-height:44px;cursor:pointer;font-weight:700;font-size:15px;display:inline-flex;align-items:center;gap:6px}
+.recbox .go{background:var(--red);border-color:var(--red);color:#fff}
+.recbox .dot{width:10px;height:10px;border-radius:50%;background:currentColor}
+.recbox .live .dot{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.2}}
+.recbox .t{font-variant-numeric:tabular-nums;font-size:15px;min-width:3.4em;text-align:right;color:var(--mute)}
+.recbox .t.on{color:var(--red);font-weight:700}
+@media(max-width:600px){.top small{display:none}}
+.steps{display:flex;gap:6px;overflow-x:auto;padding:0 max(4vw,16px) 12px;max-width:1100px;margin:auto}
+.steps button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:9px 16px;min-height:44px;cursor:pointer;font-size:15px}
+.steps button b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--line);font-size:12px;margin-right:6px}
+.steps button.on{border-color:var(--red);color:var(--red);font-weight:700}
+.steps button.on b{background:var(--red);color:#fff}
+.steps button.done b{background:var(--ink);color:var(--card)}
+</style>
+<header>
+ <div class="top">
+  <div class="logo"><svg width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="#e3192b"/><path d="M11 6h6v5h5v6h-5v5h-6v-5H6v-6h5z" fill="#fff"/></svg>가맹상담 에이전트</div>
+  <small>시험판</small>
+  <div class="recbox" id="recbox" aria-live="polite"></div>
+ </div>
+ <nav class="steps" id="steps"></nav>
+</header>
+
+<style>
+main{max-width:1100px;margin:auto;padding:22px max(4vw,16px) 120px}
+h1{font-size:clamp(26px,3.4vw,36px);line-height:1.1;margin:4px 0 6px;text-wrap:balance}
+.lead{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,2.4vw,26px);margin-bottom:16px}
+.card h2{font-size:18px;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}
+label.f{display:block;font-size:14px;color:var(--mute)}
+label.f input,label.f select,textarea{display:block;width:100%;margin-top:6px;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+textarea{min-height:96px;resize:vertical}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 14px;min-height:46px;cursor:pointer}
+.chips button.sel{background:var(--redsoft);border-color:var(--red);color:var(--red);font-weight:700}
+.chips.big button{padding:14px 16px;text-align:left}
+.chips.big button span{display:block;font-size:13px;color:var(--mute);font-weight:400}
+.tag{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--ink);color:var(--card);font-size:13px;font-weight:700}
+.note{font-size:14px;color:var(--mute);margin:10px 0 0}
+.warn{background:var(--redsoft);border-radius:10px;padding:10px 14px;font-size:14px;margin-top:12px}
+.hide{display:none!important}
+</style>
+<main>
+
+<section data-step="0">
+ <h1>상담 기본 정보</h1>
+ <p class="lead">방문 약국과 상담 담당자를 입력합니다. 저장 제목은 "약사명 약국명 지역 상담담당자"로 만들어집니다.</p>
+ <div class="card"><div class="grid">
+  <label class="f">약사명<input id="pname" placeholder="홍길동"></label>
+  <label class="f">약국명<input id="sname" placeholder="행복약국"></label>
+  <label class="f">약사 연락처<input id="phone" type="tel" inputmode="tel" placeholder="010-0000-0000"></label>
+  <label class="f">지역(시도)<select id="sido"></select></label>
+  <label class="f">시군구<input id="sigungu" placeholder="수원"></label>
+  <label class="f">상담 담당자<input id="staff" placeholder="김OO"></label>
+ </div>
+ <label class="note"><input type="checkbox" id="nostore"> 아직 약국이 없음 (약국명 자리에 "미개국")</label>
+ </div>
+ <p class="note">녹음, 상담 기록 보관, 이후 안내 문자 수신 동의는 담당자가 현장에서 받습니다. 동의 여부는 화면에 기록하지 않습니다. 동의를 받은 뒤 오른쪽 위 "녹음 시작"을 누르세요. 처음 한 번은 브라우저가 마이크 사용 허용을 묻습니다.</p>
+</section>
+
+<section data-step="1" class="hide">
+ <h1>현장 인터뷰</h1>
+ <p class="lead">버튼으로 빠르게 고르고, 빠진 내용과 니즈 표현은 상담 후 녹음 요약에서 채웁니다.</p>
+ <div class="card"><h2>개국 형태 <span class="tag" id="branchTag">갈래 미정</span></h2>
+  <div class="chips big" id="kind"></div>
+ </div>
+ <div class="card"><h2>약사 이력</h2>
+  <p class="note" style="margin:0 0 8px">연령대</p><div class="chips" id="age"></div>
+  <div class="grid" style="margin-top:14px">
+   <label class="f">약사 연차<input id="yrs" inputmode="numeric" placeholder="예: 12"></label>
+   <label class="f">약국 운영 연차<input id="opyrs" inputmode="numeric" placeholder="예: 7"></label>
+   <label class="f">출신교<input id="school" placeholder="예: OO대 약대"></label>
+  </div>
+ </div>
+ <div class="card" id="siteCard"><h2 id="siteTitle">약국 조건</h2>
+  <div class="grid">
+   <label class="f">평수<input id="py" inputmode="decimal" placeholder="예: 18"></label>
+   <label class="f">주력 처방처<select id="loc"></select></label>
+   <label class="f">영업일당 매약 매출 (추정, 만원)<input id="est" inputmode="decimal" placeholder="모르면 비움"></label>
+  </div>
+  <p class="note">평수는 링크애널라이저 면적, 주력 처방처는 처방 유입 1순위 기준입니다. 상담 약국 매출은 가맹 전이므로 "추정"으로만 표시합니다.</p>
+ </div>
+ <div class="card"><h2>니즈</h2>
+  <div class="chips" id="needs"></div>
+  <label class="f" style="margin-top:14px">약사가 말한 그대로<textarea id="needtext" placeholder="예: 진열이 너무 복잡해서 손님이 못 찾는 것 같아요"></textarea></label>
+ </div>
+</section>
+
+<style>
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.shot{border:2px dashed var(--line);border-radius:14px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.shot .ph{aspect-ratio:4/3;display:grid;place-items:center;position:relative;background:var(--bg)}
+.shot .ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.shot .cap{padding:12px 14px;border-top:1px solid var(--line);background:var(--card)}
+.shot .cap b{display:block}
+.shot .cap span{font-size:13px;color:var(--mute)}
+.shot .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;position:relative;z-index:1}
+.shot label.btn{display:inline-flex;align-items:center;gap:8px;background:var(--red);color:#fff;border-radius:999px;padding:12px 18px;min-height:46px;cursor:pointer;font-weight:700}
+.shot label.btn.alt{background:var(--card);color:var(--ink);border:1px solid var(--ink)}
+.shot.has{border-style:solid;border-color:var(--ink)}
+.shot.has .acts{position:absolute;right:10px;bottom:10px}
+.shot.has label.btn{background:rgba(0,0,0,.62);color:#fff;border:0;padding:8px 14px;min-height:40px;font-size:14px}
+.shot .cap select{margin-top:6px;width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:6px 10px}
+.shot .cap .rm{float:right;border:0;background:none;color:var(--red);font-weight:700;cursor:pointer;min-height:32px}
+.addcut{border:2px dashed var(--line);border-radius:14px;background:none;min-height:180px;cursor:pointer;font-weight:700;color:var(--mute);font-size:17px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+</style>
+<section data-step="2" class="hide">
+ <h1>사진 촬영</h1>
+ <p class="lead" id="shotLead"></p>
+ <div class="shots" id="shots"></div>
+ <div class="card hide" id="noShot"><h2>이 갈래는 현장 촬영이 없습니다</h2><p class="note" style="margin:0">다음 화면에서 휴베이스 표준 콘셉트 사례 사진을 장면별로 보여 줍니다.</p></div>
+</section>
+
+<style>
+.cmp{position:relative;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#000;border:1px solid var(--line);touch-action:pan-y;user-select:none}
+.cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.cmp .aft{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x,50%))}
+.cmp .aft .tint{position:absolute;inset:0;background:linear-gradient(160deg,rgba(227,25,43,.22),rgba(255,255,255,.5))}
+.cmp .aft .lab{position:absolute;right:12px;top:50%;transform:translateY(-50%);max-width:44%;text-align:right;color:#111;font-weight:700;font-size:14px}
+.cmp .aft .lab small{display:block;font-weight:400;font-size:12px}
+.cmp .bar{position:absolute;top:0;bottom:0;left:var(--x,50%);width:3px;background:#fff;transform:translateX(-1.5px);box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.cmp .knob{position:absolute;top:50%;left:var(--x,50%);width:44px;height:44px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.35);font-weight:800;color:var(--red)}
+.cmp input[type=range]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+.cmp .tl,.cmp .tr{position:absolute;top:8px;background:rgba(0,0,0,.65);color:#fff;font-size:13px;padding:3px 10px;border-radius:999px;z-index:1}
+.cmp .tl{left:8px}.cmp .tr{right:8px}
+.cmp .veil{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:16px;background:rgba(0,0,0,.35)}
+.stamp{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);color:#fff;font-size:12px;padding:6px 10px;z-index:1}
+.spin{width:28px;height:28px;border:3px solid rgba(0,0,0,.15);border-top-color:var(--red);border-radius:50%;animation:r 1s linear infinite;margin:0 auto 8px}
+@keyframes r{to{transform:rotate(1turn)}}
+.cases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px}
+.cases svg{width:100%;height:auto;display:block;border-radius:12px;background:light-dark(#eef1f4,#23272b)}
+.mainbtn{background:var(--red);color:#fff;border:0;border-radius:999px;padding:13px 22px;min-height:48px;font-weight:700;cursor:pointer}
+</style>
+<section data-step="3" class="hide">
+ <h1 id="simTitle">사진 시뮬레이션</h1>
+ <p class="lead" id="simLead"></p>
+ <div id="simA"></div>
+ <div class="cases hide" id="simB"></div>
+</section>
+
+<style>
+.match{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.match span{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:14px}
+.big3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 22px}
+.big3 div{border-top:3px solid var(--line);padding-top:8px}
+.big3 div.mid{border-color:var(--red)}
+.big3 b{display:block;font-size:clamp(26px,4vw,40px);line-height:1.1;font-variant-numeric:tabular-nums}
+.big3 small{color:var(--mute);font-size:14px}
+.rangebar{position:relative;height:84px;margin:6px 0 4px}
+.rangebar .axis{position:absolute;left:0;right:0;top:40px;height:4px;background:var(--line);border-radius:2px}
+.rangebar .iqr{position:absolute;top:30px;height:24px;background:var(--redsoft);border:2px solid var(--red);border-radius:6px}
+.rangebar .med{position:absolute;top:24px;width:4px;height:36px;background:var(--red);border-radius:2px;transform:translateX(-2px)}
+.rangebar .me{position:absolute;top:0;transform:translateX(-50%);font-size:12px;white-space:nowrap;text-align:center;color:var(--ink)}
+.rangebar .me::after{content:"";display:block;width:2px;height:64px;margin:2px auto 0;background:var(--ink);opacity:.7}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+</style>
+<section data-step="4" class="hide">
+ <h1 id="cmpTitle">조건이 비슷한 휴베이스 약국들의 실제 실적</h1>
+ <p class="lead">영업일당 POS 매출(매약), 2025-11 ~ 2026-10. 가맹 후 예상치가 아니라 조건이 비슷한 약국들의 실제 범위입니다.</p>
+ <div class="card" id="cmpBox"></div>
+ <div class="card hide" id="b2Box"><h2>개국 일정·절차 안내</h2><p class="note" style="margin:0">B2 갈래는 실적 비교 대신 개국 일정·절차 안내 자료를 보여 줍니다. 승인된 안내 자료가 정해지면 이 자리에 들어갑니다.</p></div>
+ <div class="card"><h2>개국 비용 견적 예시</h2><p class="note" style="margin:0">비비웨어의 견적서·도면 자료를 받으면 평수에 맞는 견적 예시를 가정·산출근거 서면과 함께 표시합니다. (준비 중)</p></div>
+</section>
+
+<style>
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.sum dl{margin:0;display:grid;grid-template-columns:7.5em 1fr;gap:6px 10px;font-size:15px}
+.sum dt{color:var(--mute)}.sum dd{margin:0}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap}
+.thumbs img{width:110px;height:82px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.ghost{background:var(--card);border:1px solid var(--ink);border-radius:999px;padding:12px 20px;min-height:48px;cursor:pointer;font-weight:700}
+#title{font-weight:700;font-size:17px}
+</style>
+<section data-step="5" class="hide">
+ <h1>상담 정리</h1>
+ <p class="lead">약사에게 보여 준 내용을 한 장으로 묶었습니다. 보고문은 초안이며 발송은 담당자가 합니다.</p>
+ <div class="card"><p class="note" style="margin:0 0 4px">비비웨어 저장 제목</p><div id="title"></div></div>
+ <div class="sum">
+  <div class="card"><h2>약국·약사</h2><dl id="sumInfo"></dl></div>
+  <div class="card"><h2>사진·비교</h2><div class="thumbs" id="sumThumbs"></div><p class="note" id="sumCmp"></p></div>
+ </div>
+ <div class="card"><h2>상담 녹음</h2>
+  <div id="recSum"></div>
+ </div>
+ <div class="card"><h2>가입 결과</h2>
+  <div class="chips" id="result"></div>
+  <div id="follow"></div>
+ </div>
+ <div class="card"><h2>카카오톡 보고문 초안</h2>
+  <textarea id="kakao" style="min-height:220px"></textarea>
+  <div class="row"><button class="mainbtn" id="copy">보고문 복사</button><button class="ghost" id="pdf">PDF 내보내기</button></div>
+  <p class="note" id="copyMsg"></p>
+ </div>
+</section>
+</main>
+
+<style>
+.foot{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px max(4vw,16px) calc(12px + env(safe-area-inset-bottom))}
+.foot div{max-width:1100px;margin:auto;display:flex;justify-content:space-between;gap:10px}
+</style>
+<div class="foot"><div><button class="ghost" id="prev">이전</button><button class="mainbtn" id="next">다음</button></div></div>
+
+<script>
+{
+let DATA=[];
+const $=id=>document.getElementById(id);
+/* ===== Apps Script 연결 =====
+ * API_URL: Apps Script 웹 앱 주소(끝이 /exec). 비워 두면 처음 열 때 입력 창이 뜹니다. */
+const API_URL='';
+const CFG={url:'',code:''};
+try{CFG.url=API_URL||localStorage.getItem('hb_api')||'';CFG.code=localStorage.getItem('hb_code')||''}catch(_){}
+async function api(fn,args){
+ if(!CFG.url||!CFG.code)throw new Error('접속 설정이 필요합니다. 오른쪽 위 "설정"을 눌러 주세요.');
+ let r;
+ try{r=await fetch(CFG.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({code:CFG.code,fn,args:args||[]})})}
+ catch(e){throw new Error('서버에 연결하지 못했습니다. 인터넷 연결과 웹 앱 주소를 확인해 주세요.')}
+ let j;try{j=await r.json()}catch(e){throw new Error('서버 응답을 읽지 못했습니다. 웹 앱 액세스 권한이 "모든 사용자"인지 확인해 주세요.')}
+ if(!j.ok)throw new Error(j.error||'알 수 없는 오류');
+ return j.result;
+}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STEPS=['기본 정보','인터뷰','사진 촬영','사진 시뮬레이션','데이터 비교','상담 정리'];
+const SIDO=['서울','경기','인천','부산','대구','광주','대전','울산','세종','강원','충북','충남','전북','전남','경북','경남','제주'];
+const LOCS=['내과','이비인후과','가정의학과','정형외과','소아청소년과','2차병원','안과','종합·상급종합병원','피부과','비뇨의학과','치과','기타 의원'];
+const KINDS=[['기존 운영 중','A','약국 있음'],['약국 양수 예정','A','인수 대상 약국 있음'],['신규 개국 · 입지 있음','B1','약국 없음, 입지 있음'],['신규 개국 · 입지 없음','B2','약국 없음, 입지 없음']];
+const AGES=['20대','30대','40대','50대','60대 이상'];
+const NEEDS=['인테리어(리파마시)','매출·객단가 개선','운영 효율·인력','상담·단골 관리','개국 과정 지원'];
+const SCN=['외관 정면 간판','내부 전경','벽면 진열'];
+const TIPS=['간판과 출입구가 한 장에 들어오게, 길 건너편에서','출입문 쪽에서 카운터 방향으로 넓게','가장 긴 벽면 진열장을 정면에서'];
+const S={step:0,kind:null,age:null,needs:new Set(),shots:[0,1,2].map(i=>({scene:i,url:null,sim:0,x:50,base:true})),result:null};
+
+$('steps').innerHTML=STEPS.map((t,i)=>`<button data-i="${i}"><b>${i+1}</b>${t}</button>`).join('');
+$('sido').innerHTML='<option value="">선택</option>'+SIDO.map(s=>`<option>${s}</option>`).join('');
+$('loc').innerHTML='<option value="">선택</option>'+LOCS.map(s=>`<option>${s}</option>`).join('');
+$('kind').innerHTML=KINDS.map((k,i)=>`<button data-i="${i}">${k[0]}<span>${k[1]} · ${k[2]}</span></button>`).join('');
+$('age').innerHTML=AGES.map(a=>`<button>${a}</button>`).join('');
+$('needs').innerHTML=NEEDS.map(a=>`<button>${a}</button>`).join('');
+
+const branch=()=>S.kind==null?null:KINDS[S.kind][1];
+const region=s=>!s?null:['서울','경기','인천'].includes(s)?'수도권':['부산','대구','광주','대전','울산','세종'].includes(s)?'광역시':'기타 지역';
+const pyBand=v=>{v=parseFloat(v);if(!(v>0))return null;return v<=10?'10평 이하':v<=15?'11~15평':v<=20?'16~20평':v<=30?'21~30평':v<=50?'31~50평':'50평 초과'};
+const storeName=()=>$('nostore').checked?'미개국':($('sname').value.trim()||'약국명');
+
+function lookup(){
+ const p=pyBand($('py').value),l=$('loc').value||null,r=region($('sido').value);
+ const tries=[['평수 x 입지 유형 x 지역',[p,l,r]],['평수 x 입지 유형',[p,l]],['입지 유형 x 지역',[l,r]],['평수 x 지역',[p,r]],['평수',[p]],['입지 유형(주력 처방처)',[l]],['지역',[r]]];
+ for(const [dim,parts] of tries){ if(parts.some(x=>!x))continue; const key=parts.join(' / '); const row=DATA.find(d=>d[0]===dim&&d[1]===key); if(row)return {dim,parts,row,full:dim==='평수 x 입지 유형 x 지역'}; }
+ return null;
+}
+
+function go(i){
+ S.step=Math.max(0,Math.min(5,i));
+ document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hide',+s.dataset.step!==S.step));
+ document.querySelectorAll('#steps button').forEach((b,j)=>{b.classList.toggle('on',j===S.step);b.classList.toggle('done',j<S.step)});
+ $('prev').style.visibility=S.step?'visible':'hidden';
+ $('next').textContent=S.step===5?'처음으로':'다음';
+ ({1:renderInterview,2:renderShots,3:renderSim,4:renderCmp,5:renderSum})[S.step]?.();
+ scrollTo({top:0,behavior:'smooth'});
+}
+$('steps').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)};
+$('prev').onclick=()=>go(S.step-1);
+$('next').onclick=()=>go(S.step===5?0:S.step+1);
+/* ===== 상담 녹음: 시작, 일시 중지, 다시 시작, 끝내기 (파일 하나로 이어 붙음) ===== */
+const R={st:'idle',mr:null,chunks:[],ms:0,t0:0,timer:null,blob:null,name:'',url:'',saved:'',busy:false};
+const fmt=ms=>{const s=Math.floor(ms/1000);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+const recMs=()=>R.ms+(R.st==='rec'?Date.now()-R.t0:0);
+function renderRec(){
+ const b=$('recbox');
+ const time=`<span class="t ${R.st==='rec'?'on':''}">${fmt(recMs())}</span>`;
+ const gear=`<button data-a="cfg" aria-label="접속 설정">설정</button>`;
+ if(R.st==='idle')b.innerHTML=`<button class="go" data-a="start"><span class="dot"></span>녹음 시작</button>`+gear;
+ else if(R.st==='rec')b.innerHTML=time+`<button class="go live" data-a="pause"><span class="dot"></span>일시 중지</button><button data-a="stop">끝내기</button>`;
+ else if(R.st==='paused')b.innerHTML=time+`<button class="go" data-a="resume"><span class="dot"></span>다시 시작</button><button data-a="stop">끝내기</button>`;
+ else b.innerHTML=time+`<button data-a="new">새 녹음</button>`+gear;
+ if(S.step===5)renderRecSum();
+}
+function pickType(){const c=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];return (window.MediaRecorder&&c.find(x=>MediaRecorder.isTypeSupported(x)))||''}
+async function recStart(){
+ try{
+  if(!navigator.mediaDevices||!window.MediaRecorder)throw new Error('이 브라우저는 녹음을 지원하지 않습니다');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  const type=pickType(),opt={audioBitsPerSecond:32000};if(type)opt.mimeType=type;
+  R.mr=new MediaRecorder(stream,opt);
+  R.chunks=[];R.ms=0;R.blob=null;R.saved='';if(R.url)URL.revokeObjectURL(R.url);R.url='';
+  R.mr.ondataavailable=e=>{if(e.data&&e.data.size)R.chunks.push(e.data)};
+  R.mr.onstop=()=>{
+   const mt=R.mr.mimeType||type||'audio/webm';
+   R.blob=new Blob(R.chunks,{type:mt});R.name='녹음.'+(mt.indexOf('mp4')>=0?'m4a':mt.indexOf('ogg')>=0?'ogg':'webm');
+   R.url=URL.createObjectURL(R.blob);stream.getTracks().forEach(x=>x.stop());renderRec();
+  };
+  R.mr.start(10000);R.t0=Date.now();R.st='rec';
+  clearInterval(R.timer);R.timer=setInterval(()=>{const e=$('recbox').querySelector('.t');if(e)e.textContent=fmt(recMs())},500);
+ }catch(e){
+  toast('마이크를 쓸 수 없습니다. 주소창 왼쪽 자물쇠 → 권한에서 마이크를 허용해 주세요. ('+(e.name||e.message||e)+')');
+ }
+ renderRec();
+}
+let askNew=false;
+function recAct(a){
+ if(a==='cfg'){openCfg();return}
+ if(a==='new'&&R.blob&&!R.saved&&!askNew){askNew=true;toast('저장하지 않은 녹음이 있습니다. 새로 녹음하려면 "새 녹음"을 한 번 더 누르세요.');return}
+ if(a==='start'||a==='new'){askNew=false;recStart();return}
+ if(a==='pause'&&R.mr){R.mr.pause();R.ms+=Date.now()-R.t0;R.st='paused'}
+ if(a==='resume'&&R.mr){R.mr.resume();R.t0=Date.now();R.st='rec'}
+ if(a==='stop'&&R.mr){if(R.st==='rec')R.ms+=Date.now()-R.t0;R.st='done';clearInterval(R.timer);R.mr.stop()}
+ renderRec();
+}
+$('recbox').onclick=e=>{const b=e.target.closest('button[data-a]');if(b)recAct(b.dataset.a)};
+function toast(msg){let d=$('toast');if(!d){d=document.createElement('div');d.id='toast';d.className='warn';d.style.cssText='position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:40;max-width:min(92vw,560px);box-shadow:0 4px 18px rgba(0,0,0,.18)';document.body.appendChild(d)}d.textContent=msg;d.style.display='block';clearTimeout(d._t);d._t=setTimeout(()=>d.style.display='none',7000)}
+addEventListener('beforeunload',e=>{if(R.st==='rec'||R.st==='paused'||(R.blob&&!R.saved)){e.preventDefault();e.returnValue=''}});
+
+function renderRecSum(){
+ const box=$('recSum');if(!box)return;
+ if(R.st==='rec'||R.st==='paused'){box.innerHTML=`<p class="note" style="margin:0">녹음 중입니다 (${fmt(recMs())}). 상담을 마치면 오른쪽 위 "끝내기"를 눌러 주세요.</p>`;return}
+ const has=!!R.blob;
+ box.innerHTML=`${has?`<audio controls src="${R.url}" style="width:100%"></audio><p class="note">${R.ms?'길이 '+fmt(R.ms)+' · ':''}${(R.blob.size/1048576).toFixed(1)}MB · 저장 제목 "${esc(S.title||'')}"</p>`
+  :'<p class="note" style="margin:0 0 10px">녹음하지 않았습니다. 오른쪽 위 "녹음 시작"으로 녹음하거나, 다른 앱으로 녹음한 파일을 올릴 수 있습니다.</p>'}
+ <div class="row">
+  ${has?`<button class="mainbtn" id="recSave"${R.saved||R.busy?' disabled':''}>${R.saved?'드라이브에 저장됨':R.busy?'저장 중…':'드라이브에 저장'}</button>`:''}
+  <label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer;position:relative">녹음 파일 올리기<input type="file" id="recFile" accept="audio/*,.m4a,.mp3,.wav,.3gp,.aac,.webm" style="position:absolute;width:1px;height:1px;opacity:0"></label>
+ </div>
+ <p class="note" id="recSaveMsg">${R.saved?`저장 위치: <a href="${esc(R.saved)}" target="_blank" rel="noopener">드라이브에서 열기</a>`:has?'저장된 녹음은 6단계 내부 보고(글로 바꾸기·요약)에 씁니다.':''}</p>`;
+}
+$('recSum').onchange=e=>{
+ const f=e.target.files&&e.target.files[0];if(!f)return;
+ if(R.url)URL.revokeObjectURL(R.url);
+ R.blob=f;R.name=f.name;R.ms=0;R.url=URL.createObjectURL(f);R.saved='';R.st='done';renderRec();renderRecSum();
+};
+const readB64=blob=>new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=()=>no(fr.error);fr.readAsDataURL(blob)});
+$('recSum').onclick=async e=>{
+ if(!e.target.closest('#recSave')||R.saved||R.busy||!R.blob)return;
+ const f=R.blob,CH=2*1024*1024; /* 256KB의 배수 */
+ R.busy=true;renderRecSum();
+ const btn=()=>$('recSave'),msg=()=>$('recSaveMsg');
+ try{
+  const id=await api('startRecordingUpload',[S.title||'가맹상담 녹음',R.name,f.type||'',f.size]);
+  for(let off=0;off<f.size;off+=CH){
+   const r=await api('uploadRecordingPart',[id,off,f.size,await readB64(f.slice(off,off+CH))]);
+   if(btn())btn().textContent='저장 중… '+Math.round(Math.min(off+CH,f.size)/f.size*100)+'%';
+   if(r&&r.url){R.saved=r.url;break}
+  }
+ }catch(er){if(msg())msg().textContent='저장 실패: '+er.message}
+ R.busy=false;renderRecSum();
+};
+
+/* ===== 접속 설정 (웹 앱 주소, 접속 코드) ===== */
+function openCfg(first){
+ let d=$('cfg');
+ if(!d){d=document.createElement('div');d.id='cfg';document.body.appendChild(d)}
+ d.style.cssText='position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px';
+ d.innerHTML=`<form class="card" style="width:min(100%,460px);margin:0">
+  <h2>접속 설정</h2>
+  <p class="note" style="margin:0 0 12px">${first?'처음 한 번만 입력하면 이 태블릿에 저장됩니다. ':''}접속 코드는 본부장님께 받으세요.</p>
+  ${API_URL?'':`<label class="f">웹 앱 주소 (끝이 /exec)<input id="cfgUrl" value="${esc(CFG.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><div style="height:10px"></div>`}
+  <label class="f">접속 코드<input id="cfgCode" type="password" value="${esc(CFG.code)}" autocomplete="current-password"></label>
+  <p class="note" id="cfgMsg"></p>
+  <div class="row"><button class="mainbtn" type="submit">확인</button>${first?'':'<button class="ghost" type="button" data-x>닫기</button>'}</div>
+ </form>`;
+ d.querySelector('form').onsubmit=async ev=>{
+  ev.preventDefault();
+  const url=API_URL||($('cfgUrl').value.trim()),code=$('cfgCode').value.trim();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)){$('cfgMsg').textContent='웹 앱 주소는 https://script.google.com/macros/s/…/exec 형식이어야 합니다.';return}
+  CFG.url=url;CFG.code=code;$('cfgMsg').textContent='확인 중…';
+  try{await loadSetup();try{localStorage.setItem('hb_api',url);localStorage.setItem('hb_code',code)}catch(_){}d.remove()}
+  catch(er){$('cfgMsg').textContent=er.message}
+ };
+ const x=d.querySelector('[data-x]');if(x)x.onclick=()=>d.remove();
+}
+async function loadSetup(){
+ const s=await api('getSetup',[]);
+ DATA=s.data||[];
+ if(S.step===4)renderCmp();
+ return s;
+}
+if(CFG.url&&CFG.code)loadSetup().catch(er=>{toast(er.message);openCfg(true)});else openCfg(true);
+
+$('kind').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.kind=+b.dataset.i;renderInterview()};
+$('age').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.age=b.textContent;[...$('age').children].forEach(x=>x.classList.toggle('sel',x===b))};
+$('needs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=b.textContent;S.needs.has(t)?S.needs.delete(t):S.needs.add(t);b.classList.toggle('sel',S.needs.has(t))};
+
+function renderInterview(){
+ [...$('kind').children].forEach((x,i)=>x.classList.toggle('sel',i===S.kind));
+ const br=branch();$('branchTag').textContent=br?'갈래 '+br:'갈래 미정';
+ $('siteCard').classList.toggle('hide',br==='B2');
+ $('siteTitle').textContent=br==='B1'?'개국 예정 입지 조건':'약국 조건';
+ if(br&&br!=='A')$('nostore').checked=true;
+}
+function renderShots(){
+ const br=branch();
+ $('shotLead').textContent=br==='A'?'기본 세 장면을 찍거나 앨범에서 고릅니다. 필요하면 컷을 더 추가하고 장면 종류를 골라 주세요. 같은 장면의 휴베이스 기준 사진과 짝을 지어 합성합니다.':br?'':'인터뷰 화면에서 개국 형태를 먼저 골라 주세요.';
+ $('shots').classList.toggle('hide',br!=='A');$('noShot').classList.toggle('hide',!br||br==='A');
+ if(br!=='A')return;
+ $('shots').innerHTML=S.shots.map((s,i)=>`<div class="shot ${s.url?'has':''}"><div class="ph">${s.url?`<img src="${s.url}" alt="${SCN[s.scene]} 사진">`:''}<div class="acts"><label class="btn">${s.url?'다시 찍기':'촬영하기'}<input type="file" accept="image/*" capture="environment" data-i="${i}"></label><label class="btn alt">앨범에서 고르기<input type="file" accept="image/*" data-i="${i}"></label></div></div>
+ <div class="cap">${s.base?`<b>${i+1}. ${SCN[s.scene]}</b><span>${TIPS[s.scene]}</span>`:`<button class="rm" data-rm="${i}">삭제</button><b>추가 컷 ${i-2}</b><select data-sc="${i}" aria-label="장면 종류">${SCN.map((n,j)=>`<option value="${j}"${j===s.scene?' selected':''}>${n}</option>`).join('')}</select>`}</div></div>`).join('')+'<button class="addcut" id="addcut">+ 컷 추가</button>';
+}
+$('shots').onchange=e=>{
+ const t=e.target;
+ if(t.dataset.sc!=null){const s=S.shots[+t.dataset.sc];s.scene=+t.value;s.sim=0;s.out=null;return}
+ const f=t.files?.[0];if(!f)return;const s=S.shots[+t.dataset.i];
+ if(s.url)URL.revokeObjectURL(s.url);s.url=URL.createObjectURL(f);s.sim=0;s.out=null;s.err='';s.data=null;renderShots();
+ shrink(s.url,1536,d=>{s.data=d});
+};
+$('shots').onclick=e=>{
+ if(e.target.closest('#addcut')){S.shots.push({scene:1,url:null,sim:0,x:50,base:false});renderShots();return}
+ const r=e.target.closest('[data-rm]');if(r){const s=S.shots[+r.dataset.rm];if(s.url)URL.revokeObjectURL(s.url);S.shots.splice(+r.dataset.rm,1);renderShots()}
+};
+
+const CASES=[['외관 정면 간판','흰 간판, 휴베이스 로고, 빨간 출입문'],['내부 전경','넓은 통로, 복약상담·처방전접수 카운터'],['벽면 진열','카테고리 사인이 있는 흰 벽면 진열장']];
+function caseSvg(i){
+ const red='#e3192b';
+ if(i===0)return `<svg viewBox="0 0 320 220" role="img" aria-label="외관 예시 그림"><rect x="30" y="40" width="260" height="170" fill="#fff" stroke="#d9d9d9"/><rect x="30" y="40" width="260" height="46" fill="#fff" stroke="#d9d9d9"/><rect x="48" y="53" width="20" height="20" rx="4" fill="${red}"/><path d="M55 56h6v4h4v6h-4v4h-6v-4h-4v-6h4z" fill="#fff"/><rect x="76" y="58" width="90" height="10" rx="3" fill="#333"/><rect x="172" y="58" width="40" height="10" rx="3" fill="${red}"/><rect x="40" y="96" width="150" height="104" fill="#cfe1ee"/><rect x="200" y="96" width="78" height="114" fill="${red}"/><circle cx="214" cy="156" r="3" fill="#fff"/><circle cx="160" cy="124" r="16" fill="${red}"/><rect x="0" y="210" width="320" height="10" fill="#bbb"/></svg>`;
+ if(i===1)return `<svg viewBox="0 0 320 220" role="img" aria-label="내부 예시 그림"><rect width="320" height="220" fill="#fafafa"/><polygon points="0,170 320,170 320,220 0,220" fill="#e7e2dc"/><rect x="10" y="40" width="70" height="130" fill="#fff" stroke="#ddd"/><rect x="240" y="40" width="70" height="130" fill="#fff" stroke="#ddd"/>${[60,85,110,135].map(y=>`<rect x="16" y="${y}" width="58" height="14" fill="#9fc5e8"/><rect x="246" y="${y}" width="58" height="14" fill="#f4b6b6"/>`).join('')}<rect x="110" y="120" width="120" height="50" rx="6" fill="#fff" stroke="#ccc"/><rect x="128" y="132" width="84" height="8" rx="3" fill="${red}"/><rect x="214" y="60" width="16" height="110" fill="${red}"/><rect x="40" y="14" width="240" height="8" rx="4" fill="#fff" stroke="#e5e5e5"/></svg>`;
+ return `<svg viewBox="0 0 320 220" role="img" aria-label="진열 예시 그림"><rect width="320" height="220" fill="#fff"/><rect x="20" y="16" width="120" height="22" rx="4" fill="#444"/><rect x="30" y="23" width="60" height="8" rx="3" fill="#fff"/>${[48,88,128,168].map((y,k)=>`<rect x="12" y="${y+28}" width="296" height="4" fill="#ddd"/>`+Array.from({length:14},(_,j)=>`<rect x="${16+j*21}" y="${y}" width="17" height="28" rx="2" fill="${['#e3192b','#2f7bd1','#f2b705','#2aa57a','#8a63d2','#f07c2a'][(j+k)%6]}"/>`).join('')).join('')}</svg>`;
+}
+function renderSim(){
+ const br=branch();
+ $('simA').classList.toggle('hide',br!=='A');$('simB').classList.toggle('hide',br==='A'||!br);
+ if(!br){$('simLead').textContent='인터뷰 화면에서 개국 형태를 먼저 골라 주세요.';return}
+ if(br!=='A'){
+  $('simTitle').textContent='휴베이스 표준 콘셉트 사례';
+  $('simLead').textContent='약국 사진 아카이브의 실제 사례 사진을 장면별로 보여 줍니다. 시제품에서는 그림으로 자리만 표시합니다.';
+  $('simB').innerHTML=CASES.map((c,i)=>`<div class="card" style="margin:0">${caseSvg(i)}<h2 style="margin:12px 0 2px">${c[0]}</h2><p class="note" style="margin:0">${c[1]}</p></div>`).join('');
+  return;
+ }
+ $('simTitle').textContent='사진 시뮬레이션';
+ $('simLead').textContent='촬영 사진을 휴베이스 표준 간판·콘셉트로 바꾼 예시입니다. 실측 기반 시공안이 아닙니다.';
+ const shot=S.shots.map((s,i)=>[s,i]).filter(([s])=>s.url);
+ if(!shot.length){$('simA').innerHTML='<div class="card"><p class="note" style="margin:0">사진 촬영 화면에서 한 장 이상 찍거나 고르면 여기에서 합성할 수 있습니다.</p></div>';return}
+ $('simA').innerHTML=shot.map(([s,i])=>`<div class="card"><h2>${SCN[s.scene]}${s.base?'':' (추가 컷)'}</h2><div class="cmp" style="--x:${s.x}%">
+ <img src="${s.url}" alt="현재 모습"><div class="aft">${s.sim===2?(s.out?`<img src="${s.out}" alt="휴베이스 적용 예시">`:`<img src="${s.url}" alt="휴베이스 적용 예시 자리"><div class="tint"></div><div class="lab">AI 합성 결과 자리<small>합성 결과가 여기에 표시됩니다</small></div>`):''}</div>
+ ${s.sim===2?`<div class="bar"></div><div class="knob">↔</div><span class="tl">현재</span><span class="tr">휴베이스 적용 예시</span><input type="range" min="0" max="100" value="${s.x}" data-r="${i}" aria-label="전후 비교 위치"><div class="stamp">예시 이미지이며 실제 시공 결과와 다를 수 있음</div>`
+ :`<div class="veil">${s.sim===1?'<div style="color:#fff"><div class="spin"></div>합성 중입니다. 30초~1분 걸릴 수 있습니다</div>':`<button class="mainbtn" data-i="${i}">휴베이스 콘셉트로 합성</button>`}</div>`}</div>
+ ${s.err?`<div class="warn">${esc(s.err)}</div>`:''}${s.sim===2?`<p class="note">가운데 손잡이를 좌우로 끌면 현재 모습과 적용 예시를 비교할 수 있습니다.${s.sec?' 걸린 시간 '+s.sec+'초.':''} <button class="ghost" style="min-height:40px;padding:6px 14px;margin-left:6px" data-i="${i}">다시 합성</button></p>`:''}</div>`).join('');
+}
+const SKEY=['facade','interior','shelf'];
+$('simA').onclick=e=>{
+ const b=e.target.closest('button[data-i]');if(!b)return;const s=S.shots[+b.dataset.i];
+ s.sim=1;s.err='';renderSim();
+ const run=()=>{
+  if(!s.data){setTimeout(run,300);return}
+  api('synthesize',[SKEY[s.scene],s.data,$('sname').value.trim()||'약국'])
+   .then(r=>{s.out=r.image;s.sec=r.seconds;s.sim=2;if(S.step===3)renderSim()})
+   .catch(er=>{s.sim=0;s.err=er.message;if(S.step===3)renderSim()});
+ };
+ run();
+};
+function shrink(url,max,done){
+ const img=new Image();
+ img.onload=()=>{const r=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  done(c.toDataURL('image/jpeg',0.88))};
+ img.src=url;
+}
+$('simA').oninput=e=>{const r=e.target.closest('input[data-r]');if(!r)return;const s=S.shots[+r.dataset.r];s.x=+r.value;r.closest('.cmp').style.setProperty('--x',s.x+'%')};
+
+function renderCmp(){
+ const br=branch();
+ $('b2Box').classList.toggle('hide',br!=='B2');$('cmpBox').classList.toggle('hide',br==='B2');
+ if(br==='B2')return;
+ const m=lookup();
+ if(!DATA.length){$('cmpBox').innerHTML='<p class="note" style="margin:0">비교 데이터를 불러오지 못했습니다. 오른쪽 위 "설정"에서 접속 코드를 확인해 주세요.</p>';return}
+ if(!m){$('cmpBox').innerHTML='<p class="note" style="margin:0">인터뷰 화면에서 평수, 주력 처방처, 기본 정보에서 지역을 넣으면 비교할 약국 묶음을 찾습니다.</p>';return}
+ const [,, n,q1,md,q3]=m.row, est=parseFloat($('est').value);
+ const max=Math.max(200,Math.ceil(Math.max(q3,est||0)/50)*50), x=v=>(v/max*100).toFixed(2)+'%';
+ const p=pyBand($('py').value),l=$('loc').value,r=region($('sido').value);
+ $('cmpBox').innerHTML=`<div class="match">${[p,l,r].filter(Boolean).map(t=>`<span>${esc(t)}</span>`).join('')}</div>
+ <h2>${m.full?'세 조건이 모두 맞는':'조건을 넓혀 찾은'} 휴베이스 약국 ${n}곳</h2>
+ ${m.full?'':`<p class="note" style="margin:-8px 0 10px">세 조건이 모두 맞는 약국이 5곳 미만이라 "${esc(m.dim)}" 기준(${esc(m.parts.join(' / '))})으로 넓혔습니다.</p>`}
+ <div class="big3"><div><small>하위 25%</small><b>${q1}</b><small>만원/일</small></div><div class="mid"><small>중앙값</small><b>${md}</b><small>만원/일</small></div><div><small>상위 25%</small><b>${q3}</b><small>만원/일</small></div></div>
+ <div class="rangebar"><div class="axis"></div><div class="iqr" style="left:${x(q1)};width:calc(${x(q3)} - ${x(q1)})"></div><div class="med" style="left:${x(md)}"></div>${est>0?`<div class="me" style="left:${x(est)}">우리 약국 (추정) ${est}</div>`:''}</div>
+ <div class="ticks"><span>0</span><span>${max/2}</span><span>${max}만원</span></div>
+ <p class="note">개별 약국이 드러나지 않도록 5곳 이상 묶음만 쓰며 약국명은 표시하지 않습니다. 매출은 POS 판매(매약) 기준이며 조제 매출은 포함하지 않습니다.</p>`;
+}
+
+function renderSum(){
+ const br=branch()||'미정', m=br!=='B2'?lookup():null;
+ const title=`${$('pname').value.trim()||'약사명'} ${storeName()} ${$('sigungu').value.trim()||$('sido').value||'지역'} ${$('staff').value.trim()||'상담담당자'}`;
+ $('title').textContent=title;
+ const info=[['갈래',br+(S.kind!=null?' · '+KINDS[S.kind][0]:'')],['연락처',$('phone').value||'-'],['연령대',S.age||'-'],['약사 연차',$('yrs').value?$('yrs').value+'년':'-'],['운영 연차',$('opyrs').value?$('opyrs').value+'년':'-'],['출신교',$('school').value||'-'],['평수',$('py').value?$('py').value+'평':'-'],['주력 처방처',$('loc').value||'-'],['니즈',[...S.needs].join(', ')||'-'],['약사 표현',$('needtext').value||'녹음 요약에서 채움']];
+ $('sumInfo').innerHTML=info.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+ const shot=S.shots.filter(s=>s.url);
+ $('sumThumbs').innerHTML=shot.map(s=>`<img src="${s.url}" alt="${SCN[s.scene]} 사진">`).join('')||'<p class="note" style="margin:0">촬영 사진 없음</p>';
+ const cmp=m?`비슷한 휴베이스 약국 ${m.row[2]}곳(${m.parts.join(' / ')}) 영업일당 매출 ${m.row[3]}~${m.row[4]}~${m.row[5]}만원`:'실적 비교 없음';
+ $('sumCmp').textContent=cmp;
+ S.title=title;S.cmp=cmp;
+ renderFollow();
+ renderRecSum();
+ $('kakao').value=`[가맹상담 보고] ${title}\n\n1. 기본: ${br} / ${S.kind!=null?KINDS[S.kind][0]:'-'} / ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / ${$('phone').value||'연락처 -'}\n2. 약국: ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 보여 준 자료: 사진 ${shot.length}컷 합성 예시, ${cmp}\n5. 결과: ${S.result||'(선택 전)'}${S.result&&S.result!=='가입'?' / 재접촉 '+(S.when||'-'):''}\n6. 반응과 가맹 가능성: \n7. 다음 액션·후속 일정: `;
+}
+const RES=[['가입','줌코칭 브리핑 초안, 회원 이력 기록'],['미가입','인바운드 리스트 저장, 문자 초안'],['보류','재접촉 시기 지정, 문자 초안']];
+const WHEN=['1개월 후','3개월 후','6개월 후','다음 HIC·개국플랜세미나'];
+const SMS=['니즈별 맞춤','HIC·개국플랜세미나 초대'];
+$('result').innerHTML=RES.map(r=>`<button data-r="${r[0]}">${r[0]}<span style="display:block;font-size:13px;color:var(--mute);font-weight:400">${r[1]}</span></button>`).join('');
+$('result').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.result=b.dataset.r;renderSum()};
+function renderFollow(){
+ [...$('result').children].forEach(b=>b.classList.toggle('sel',b.dataset.r===S.result));
+ const nm=$('pname').value.trim()||'OOO', st=$('staff').value.trim()||'OOO', need=[...S.needs][0]||'약국 운영';
+ if(!S.result){$('follow').innerHTML='<p class="note">결과를 고르면 7단계 후속 활용 초안이 만들어집니다.</p>';return}
+ if(S.result==='가입'){
+  const mail=`받는 사람: 김성일 고문님 (kimyaksa@hubase.kr)\n제목: [줌코칭 사전 브리핑] ${S.title}\n\n고문님, 가맹상담을 마치고 가입한 약국의 상담 내용을 전달드립니다.\n\n1. 약국 현황: ${branch()||'-'} / ${$('py').value?$('py').value+'평':'-'} / 주력 ${$('loc').value||'-'} / ${$('sido').value||'-'}\n2. 약사: ${S.age||'-'} / 약사 ${$('yrs').value||'-'}년차 / 운영 ${$('opyrs').value||'-'}년차\n3. 니즈: ${[...S.needs].join(', ')||'-'}\n   약사 표현: "${$('needtext').value||'(녹음 요약에서 채움)'}"\n4. 상담 때 보여 준 자료: ${S.cmp}\n5. 담당자 메모: \n\n상담 담당 ${st} 드림`;
+  $('follow').innerHTML=`<p class="note">마이휴베이스 회원 이력에 상담 기록을 저장합니다 (메뉴 연결 예정). 아래 브리핑은 담당자가 확인한 뒤 회사 메일로 직접 보냅니다.</p><textarea id="fmail" style="min-height:230px;margin-top:10px">${esc(mail)}</textarea><div class="row"><button class="mainbtn" data-copy="fmail">브리핑 복사</button></div>`;
+  return;
+ }
+ S.when=S.when||WHEN[S.result==='보류'?0:1]; S.sms=S.sms||SMS[0];
+ const txt=S.sms===SMS[0]
+  ?`${nm} 약사님, 휴베이스 ${st}입니다. 오늘 말씀 주신 ${need} 고민과 비슷한 상황이었던 약국들이 어떻게 바꿨는지 자료를 정리해 다시 연락드리겠습니다. 궁금하신 점은 편하게 회신 주세요.`
+  :`${nm} 약사님, 휴베이스 ${st}입니다. 상담 때 말씀드린 HIC(휴베이스 인사이트 컨퍼런스)와 개국플랜세미나 일정이 정해지면 안내드리겠습니다. 참석을 원하시면 회신 부탁드립니다.`;
+ $('follow').innerHTML=`<p class="note">마이휴베이스 인바운드 리스트에 기본 정보, 갈래, 니즈, 재접촉 시기를 저장합니다 (메뉴 연결 예정).</p>
+ <p class="note" style="margin:14px 0 6px">재접촉 시기</p><div class="chips" id="fwhen">${WHEN.map(w=>`<button class="${w===S.when?'sel':''}">${w}</button>`).join('')}</div>
+ <p class="note" style="margin:14px 0 6px">문자 종류</p><div class="chips" id="fsms">${SMS.map(w=>`<button class="${w===S.sms?'sel':''}">${w}</button>`).join('')}</div>
+ <textarea id="fsmsTxt" style="margin-top:12px;min-height:120px">${esc(txt)}</textarea>
+ <div class="row"><button class="mainbtn" data-copy="fsmsTxt">문자 초안 복사</button></div>
+ <p class="note">문자 초안입니다. 법무 확인 전 문구 틀이며, 발송은 담당자가 확인·승인한 뒤 직접 합니다.</p>`;
+}
+$('follow').onclick=async e=>{
+ const w=e.target.closest('#fwhen button'),s=e.target.closest('#fsms button'),c=e.target.closest('[data-copy]');
+ if(w){S.when=w.textContent;renderSum()}
+ if(s){S.sms=s.textContent;renderSum()}
+ if(c){const t=$(c.dataset.copy);try{await navigator.clipboard.writeText(t.value);c.textContent='복사했습니다'}catch(_){t.select();c.textContent='선택된 글을 길게 눌러 복사'}}
+};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('kakao').value);$('copyMsg').textContent='복사했습니다. 약국사업부문 카톡방에 붙여 넣어 보고해 주세요.'}catch(e){$('kakao').select();$('copyMsg').textContent='자동 복사가 막혀 있습니다. 선택된 글을 길게 눌러 복사해 주세요.'}};
+$('pdf').onclick=()=>{$('copyMsg').textContent='PDF 내보내기는 Apps Script 버전에서 동작합니다. 위 저장 제목으로 비비웨어용 PDF를 만듭니다.'};
+
+renderRec();
+go(0);
+}
+</script>
+</body>
+</html>
