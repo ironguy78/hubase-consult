@@ -323,12 +323,12 @@ async function recStart(){
   const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
   const type=pickType(),opt={audioBitsPerSecond:32000};if(type)opt.mimeType=type;
   R.mr=new MediaRecorder(stream,opt);
-  R.chunks=[];R.ms=0;R.blob=null;R.saved='';S.sum=null;S.trUrl='';R.sumErr='';if(R.url)URL.revokeObjectURL(R.url);R.url='';
+  R.chunks=[];R.ms=0;R.blob=null;R.local=false;S.sum=null;S.trUrl='';R.sumErr='';if(R.url)URL.revokeObjectURL(R.url);R.url='';
   R.mr.ondataavailable=e=>{if(e.data&&e.data.size)R.chunks.push(e.data)};
   R.mr.onstop=()=>{
    const mt=R.mr.mimeType||type||'audio/webm';
    R.blob=new Blob(R.chunks,{type:mt});R.name='녹음.'+(mt.indexOf('mp4')>=0?'m4a':mt.indexOf('ogg')>=0?'ogg':'webm');
-   R.url=URL.createObjectURL(R.blob);stream.getTracks().forEach(x=>x.stop());renderRec();
+   R.url=URL.createObjectURL(R.blob);stream.getTracks().forEach(x=>x.stop());saveLocal();renderRec();
   };
   R.mr.start(10000);R.t0=Date.now();R.st='rec';
   clearInterval(R.timer);R.timer=setInterval(()=>{const e=$('recbox').querySelector('.t');if(e)e.textContent=fmt(recMs())},500);
@@ -340,7 +340,7 @@ async function recStart(){
 let askNew=false;
 function recAct(a){
  if(a==='cfg'){openCfg();return}
- if(a==='new'&&R.blob&&!R.saved&&!askNew){askNew=true;toast('저장하지 않은 녹음이 있습니다. 새로 녹음하려면 "새 녹음"을 한 번 더 누르세요.');return}
+ if(a==='new'&&R.blob&&!R.local&&!askNew){askNew=true;toast('저장하지 않은 녹음이 있습니다. 새로 녹음하려면 "새 녹음"을 한 번 더 누르세요.');return}
  if(a==='start'||a==='new'){askNew=false;recStart();return}
  if(a==='pause'&&R.mr){R.mr.pause();R.ms+=Date.now()-R.t0;R.st='paused'}
  if(a==='resume'&&R.mr){R.mr.resume();R.t0=Date.now();R.st='rec'}
@@ -349,7 +349,7 @@ function recAct(a){
 }
 $('recbox').onclick=e=>{const b=e.target.closest('button[data-a]');if(b)recAct(b.dataset.a)};
 function toast(msg){let d=$('toast');if(!d){d=document.createElement('div');d.id='toast';d.className='warn';d.style.cssText='position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:40;max-width:min(92vw,560px);box-shadow:0 4px 18px rgba(0,0,0,.18)';document.body.appendChild(d)}d.textContent=msg;d.style.display='block';clearTimeout(d._t);d._t=setTimeout(()=>d.style.display='none',7000)}
-addEventListener('beforeunload',e=>{if(R.st==='rec'||R.st==='paused'||(R.blob&&!R.saved)){e.preventDefault();e.returnValue=''}});
+addEventListener('beforeunload',e=>{if(R.st==='rec'||R.st==='paused'||(R.blob&&!R.local)){e.preventDefault();e.returnValue=''}});
 
 function renderRecSum(){
  const box=$('recSum');if(!box)return;
@@ -358,11 +358,11 @@ function renderRecSum(){
  box.innerHTML=`${has?`<audio controls src="${R.url}" style="width:100%"></audio><p class="note">${R.ms?'길이 '+fmt(R.ms)+' · ':''}${(R.blob.size/1048576).toFixed(1)}MB · 저장 제목 "${esc(S.title||'')}"</p>`
   :'<p class="note" style="margin:0 0 10px">녹음하지 않았습니다. 오른쪽 위 "녹음 시작"으로 녹음하거나, 다른 앱으로 녹음한 파일을 올릴 수 있습니다.</p>'}
  <div class="row">
-  ${has?`<button class="mainbtn" id="recSave"${R.saved||R.busy?' disabled':''}>${R.saved?'드라이브에 저장됨':R.busy?'저장 중…':'드라이브에 저장'}</button>`:''}
+  ${has?`<button class="${R.local?'ghost':'mainbtn'}" id="recLocal">${R.local?'태블릿에 다시 저장':'태블릿에 저장'}</button>`:''}
+  ${has?`<button class="mainbtn" id="recSum2"${R.sumBusy?' disabled':''}>${R.sumBusy?esc(R.sumStep):S.sum?'다시 요약하기':'글로 바꾸고 요약하기'}</button>`:''}
   <label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer;position:relative">녹음 파일 올리기<input type="file" id="recFile" accept="audio/*,.m4a,.mp3,.wav,.3gp,.aac,.webm" style="position:absolute;width:1px;height:1px;opacity:0"></label>
  </div>
- <p class="note" id="recSaveMsg">${R.saved?`저장 위치: <a href="${esc(R.saved)}" target="_blank" rel="noopener">드라이브에서 열기</a>`:has?'드라이브에 저장하면 글로 바꾸고 요약할 수 있습니다.':''}</p>
- ${R.saved?`<div class="row"><button class="mainbtn" id="recSum2"${R.sumBusy?' disabled':''}>${R.sumBusy?esc(R.sumStep):S.sum?'다시 요약하기':'글로 바꾸고 요약하기'}</button></div><p class="note">이름, 숫자는 잘못 받아 적힐 수 있습니다. 요약을 꼭 읽고 고쳐 주세요.</p>`:''}
+ ${has?`<p class="note">${R.local?'태블릿의 <b>다운로드</b> 폴더(삼성: 내 파일 → 다운로드)에 "'+esc(R.fileName||'')+'"(으)로 저장했습니다.':'아직 태블릿에 저장하지 않았습니다.'} 요약할 때는 녹음을 서버로 잠깐 보내 글로 바꾼 뒤 드라이브에서 바로 지웁니다. 이름, 숫자는 잘못 받아 적힐 수 있으니 요약을 꼭 읽고 고쳐 주세요.</p>`:''}
  ${R.sumErr?`<div class="warn">${esc(R.sumErr)}</div>`:''}
  ${S.sum?renderSummary():''}`;
 }
@@ -379,11 +379,35 @@ function renderSummary(){
   <p class="note" id="fillMsg">보고문과 브리핑 초안에 요약이 들어갔습니다.</p>
  </div>`;
 }
+function recFileName(){
+ const d=new Date(),p=n=>String(n).padStart(2,'0');
+ const stamp=d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes());
+ const ext=(R.name.match(/\.([A-Za-z0-9]{1,5})$/)||[,'webm'])[1];
+ const base=(S.title||($('pname').value.trim()||'약사명')+' '+storeName()+' '+($('sigungu').value.trim()||$('sido').value||'지역')+' '+($('staff').value.trim()||'상담담당자'));
+ return base.replace(/[\\/:*?"<>|#]/g,' ').replace(/\s+/g,' ').trim()+' '+stamp+'.'+ext;
+}
+function saveLocal(){
+ if(!R.blob)return;
+ R.fileName=recFileName();
+ const a=document.createElement('a');a.href=R.url;a.download=R.fileName;document.body.appendChild(a);a.click();a.remove();
+ R.local=true;if(S.step===5)renderRecSum();
+}
 async function runSummary(){
- const m=/\/d\/([A-Za-z0-9_-]+)/.exec(R.saved||'');if(!m)return;
- R.sumBusy=true;R.sumErr='';R.sumStep='글로 바꾸는 중… (1~2분)';renderRecSum();
+ if(!R.blob)return;
+ const f=R.blob,CH=2*1024*1024; /* 256KB의 배수 */
+ R.sumBusy=true;R.sumErr='';R.sumStep='서버로 보내는 중…';renderRecSum();
  try{
-  const tr=await api('transcribeRecording',[m[1]]);
+  if(f.size>25*1024*1024)throw new Error('녹음 파일이 25MB를 넘어 글로 바꿀 수 없습니다. 나눠서 녹음해 주세요.');
+  const id=await api('startRecordingUpload',[S.title||'가맹상담 녹음',R.name,f.type||'',f.size,true]);
+  let fileId='';
+  for(let off=0;off<f.size;off+=CH){
+   const r=await api('uploadRecordingPart',[id,off,f.size,await readB64(f.slice(off,off+CH))]);
+   R.sumStep='서버로 보내는 중… '+Math.round(Math.min(off+CH,f.size)/f.size*100)+'%';renderRecSum();
+   if(r&&r.url){fileId=(/\/d\/([A-Za-z0-9_-]+)/.exec(r.url)||[])[1]||'';break}
+  }
+  if(!fileId)throw new Error('녹음을 서버로 보내지 못했습니다. 다시 시도해 주세요.');
+  R.sumStep='글로 바꾸는 중… (1~2분)';renderRecSum();
+  const tr=await api('transcribeRecording',[fileId,true]);
   S.trUrl=tr.url;R.sumStep='요약하는 중…';renderRecSum();
   const ctx={약사명:$('pname').value,약국명:storeName(),지역:$('sido').value,갈래:branch()||'',평수:$('py').value,주력처방처:$('loc').value};
   S.sum=await api('summarizeTranscript',[tr.text,ctx]);
@@ -404,25 +428,13 @@ function fillBlanks(){
 $('recSum').onchange=e=>{
  const f=e.target.files&&e.target.files[0];if(!f)return;
  if(R.url)URL.revokeObjectURL(R.url);
- R.blob=f;R.name=f.name;R.ms=0;R.url=URL.createObjectURL(f);R.saved='';S.sum=null;S.trUrl='';R.sumErr='';R.st='done';renderRec();renderRecSum();
+ R.blob=f;R.name=f.name;R.ms=0;R.url=URL.createObjectURL(f);R.local=true;R.fileName=f.name;S.sum=null;S.trUrl='';R.sumErr='';R.st='done';renderRec();renderRecSum();
 };
 const readB64=blob=>new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=()=>no(fr.error);fr.readAsDataURL(blob)});
 $('recSum').onclick=async e=>{
  if(e.target.closest('#recSum2')){if(!R.sumBusy)runSummary();return}
  if(e.target.closest('#fillBlank')){fillBlanks();return}
- if(!e.target.closest('#recSave')||R.saved||R.busy||!R.blob)return;
- const f=R.blob,CH=2*1024*1024; /* 256KB의 배수 */
- R.busy=true;renderRecSum();
- const btn=()=>$('recSave'),msg=()=>$('recSaveMsg');
- try{
-  const id=await api('startRecordingUpload',[S.title||'가맹상담 녹음',R.name,f.type||'',f.size]);
-  for(let off=0;off<f.size;off+=CH){
-   const r=await api('uploadRecordingPart',[id,off,f.size,await readB64(f.slice(off,off+CH))]);
-   if(btn())btn().textContent='저장 중… '+Math.round(Math.min(off+CH,f.size)/f.size*100)+'%';
-   if(r&&r.url){R.saved=r.url;break}
-  }
- }catch(er){if(msg())msg().textContent='저장 실패: '+er.message}
- R.busy=false;renderRecSum();
+ if(e.target.closest('#recLocal')){saveLocal();renderRecSum()}
 };
 
 /* ===== 접속 설정 (웹 앱 주소, 접속 코드) ===== */
@@ -496,29 +508,33 @@ function caseSvg(i){
 }
 /* ===== B1·B2 사례 사진: 서버의 '사례' 폴더에서 장면별로 받아 옴 ===== */
 let CASE=null,caseLoading=false;
+const CBANDS=['10평 이하','11~15평','16~20평','21~30평','31~50평','50평 초과'];
+let caseBand='';
 function renderCases(){
- const box=$('simB');
- if(!CASE){
-  box.innerHTML='<div class="card" style="margin:0;grid-column:1/-1"><div class="spin"></div><p class="note" style="margin:0;text-align:center">사례 사진을 불러오는 중입니다</p></div>';
+ const box=$('simB'),band=caseBand||pyBand($('py').value)||'',key=band+'|'+$('py').value;
+ const chips=`<div class="chips" id="cband" style="grid-column:1/-1">${CBANDS.map(b=>`<button class="${b===band?'sel':''}">${b}</button>`).join('')}</div>`;
+ if(!CASE||CASE.key!==key){
+  box.innerHTML=chips+'<div class="card" style="margin:0;grid-column:1/-1"><div class="spin"></div><p class="note" style="margin:0;text-align:center">평수가 비슷한 휴베이스 약국을 찾는 중입니다</p></div>';
   if(!caseLoading){caseLoading=true;
-   api('getCasePhotos',[]).then(r=>{CASE=r}).catch(er=>{CASE={error:er.message,scenes:[]}}).finally(()=>{caseLoading=false;if(S.step===3)renderSim()});
+   api('getSimilarCases',[{pyeong:caseBand?'':$('py').value,band}])
+    .then(r=>{CASE={key,items:r.items||[]}}).catch(er=>{CASE={key,items:[],error:er.message}})
+    .finally(()=>{caseLoading=false;if(S.step===3)renderSim()});
   }
   return;
  }
- const sc=CASES.map((c,i)=>{
-  const got=(CASE.scenes||[])[i]||{photos:[]};
-  const strip=got.photos.length
-   ?`<div class="cstrip">${got.photos.map((p,k)=>`<button class="cimg" data-s="${i}" data-k="${k}" aria-label="${c[0]} 사례 ${k+1} 크게 보기"><img src="${p.src}" alt="${c[0]} 사례 ${k+1}" loading="lazy"></button>`).join('')}</div>`
-   :`<div style="max-width:320px">${caseSvg(i)}</div><p class="note">아직 이 장면의 사례 사진이 없습니다.</p>`;
-  return `<div class="card" style="margin:0;grid-column:1/-1"><h2 style="margin:0 0 4px">${c[0]}</h2><p class="note" style="margin:0 0 10px">${c[1]}${got.photos.length?' · '+got.photos.length+'장':''}</p>${strip}</div>`;
- }).join('');
- box.innerHTML=(CASE.error?`<div class="warn" style="grid-column:1/-1">사례 사진을 불러오지 못했습니다: ${esc(CASE.error)}</div>`:'')+sc;
+ box.innerHTML=chips+(CASE.error?`<div class="warn" style="grid-column:1/-1">사례 사진을 불러오지 못했습니다: ${esc(CASE.error)}</div>`:'')+
+  `<p class="note" style="grid-column:1/-1;margin:0">${band?esc(band)+'에 가까운 순서입니다.':'평수 구간을 고르면 평수가 비슷한 약국부터 보여 줍니다.'} 휴베이스 홈페이지에 공개된 시공 사례입니다.</p>`+
+  (CASE.items.length?CASE.items.map((c,i)=>`<div class="card" style="margin:0;grid-column:1/-1">
+   <h2 style="margin:0 0 4px">휴베이스 ${esc(c.name.replace(/^휴베이스\s*/,''))}</h2>
+   <p class="note" style="margin:0 0 10px">${c.pyeong?'약 '+esc(c.pyeong)+'평':'평수 정보 없음'}${c.region?' · '+esc(c.region):''}${c.why&&c.why.length?' <span class="tag" style="margin-left:6px">'+c.why.map(esc).join(' · ')+'</span>':''}</p>
+   <div class="cstrip">${c.images.map((src,k)=>`<button class="cimg" data-s="${i}" data-k="${k}" aria-label="${esc(c.name)} 사진 ${k+1} 크게 보기"><img src="${esc(src)}" alt="${esc(c.name)} 사진 ${k+1}" loading="lazy" referrerpolicy="no-referrer"></button>`).join('')}</div>
+  </div>`).join(''):'<div class="card" style="margin:0;grid-column:1/-1"><p class="note" style="margin:0">보여 줄 사례가 없습니다.</p></div>');
 }
-$('simB').onclick=e=>{const b=e.target.closest('.cimg');if(b)openLight(+b.dataset.s,+b.dataset.k)};
+$('simB').onclick=e=>{const c=e.target.closest('#cband button');if(c){caseBand=c.textContent;renderSim();return}const b=e.target.closest('.cimg');if(b)openLight(+b.dataset.s,+b.dataset.k)};
 function openLight(s,k){
- const list=CASE.scenes[s].photos;let d=$('light');
+ const c=CASE.items[s],list=c.images.map(src=>({src}));let d=$('light');
  if(!d){d=document.createElement('div');d.id='light';document.body.appendChild(d)}
- const draw=()=>{d.innerHTML=`<img src="${list[k].src}" alt="${CASES[s][0]} 사례 ${k+1}"><div class="lbar"><button data-m="-1" aria-label="이전 사진">‹</button><span>${CASES[s][0]} ${k+1} / ${list.length}</span><button data-m="1" aria-label="다음 사진">›</button><button data-x aria-label="닫기">닫기</button></div>`};
+ const draw=()=>{d.innerHTML=`<img src="${list[k].src}" alt="${esc(c.name)} 사진 ${k+1}" referrerpolicy="no-referrer"><div class="lbar"><button data-m="-1" aria-label="이전 사진">‹</button><span>${esc(c.name)} ${k+1} / ${list.length}</span><button data-m="1" aria-label="다음 사진">›</button><button data-x aria-label="닫기">닫기</button></div>`};
  draw();d.style.display='flex';
  d.onclick=e=>{const m=e.target.closest('[data-m]');if(m){k=(k+ +m.dataset.m+list.length)%list.length;draw();return}if(e.target.closest('[data-x]')||e.target===d)d.style.display='none'};
 }
@@ -527,8 +543,8 @@ function renderSim(){
  $('simA').classList.toggle('hide',br!=='A');$('simB').classList.toggle('hide',br==='A'||!br);
  if(!br){$('simLead').textContent='인터뷰 화면에서 개국 형태를 먼저 골라 주세요.';return}
  if(br!=='A'){
-  $('simTitle').textContent='휴베이스 표준 콘셉트 사례';
-  $('simLead').textContent='실제로 시공한 휴베이스 약국 사진입니다. 사진을 누르면 크게 볼 수 있습니다.';
+  $('simTitle').textContent='조건이 비슷한 휴베이스 약국';
+  $('simLead').textContent='상담 약국과 평수가 비슷한 휴베이스 약국의 실제 모습입니다. 평수 구간을 바꿔 볼 수 있고, 사진을 누르면 크게 볼 수 있습니다.';
   renderCases();
   return;
  }
