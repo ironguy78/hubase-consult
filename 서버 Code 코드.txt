@@ -1,0 +1,841 @@
+/**
+ * 휴베이스 가맹상담 에이전트 - 서버 (Apps Script API)
+ *
+ * 태블릿 화면은 GitHub Pages에 있고, 이 스크립트는 뒤에서 처리만 합니다.
+ *   - 사진 합성 (OpenAI 이미지 편집)
+ *   - 상담 녹음 저장 (드라이브)
+ *   - 비교기준표 전달 (접속 코드가 맞을 때만)
+ *
+ * 배포: 웹 앱, 실행 사용자 = 나, 액세스 권한 = 모든 사용자
+ * 필수 스크립트 속성: ACCESS_CODE (담당자에게 알려 줄 접속 코드)
+ *
+ * --- 아래는 사진 합성 설명 (v3.1) ---
+ *
+ * 스크립트 속성(프로젝트 설정 > 스크립트 속성)
+ *   OPENAI_API_KEY      : OpenAI API 키 (본부장님이 직접 입력)
+ *   REF_FOLDER_ID       : 기준 사진 폴더 ID. 안에 '외관', '내부전경', '벽면진열', '로고' 하위 폴더
+ *   OPENAI_IMAGE_MODEL  : (선택) 이미지 모델 이름. 비우면 gpt-image-2
+ *   ACCESS_CODE         : 접속 코드 (필수). 8자 이상 권장
+ *   OUTPUT_FOLDER_ID    : (선택) 합성 결과를 저장할 드라이브 폴더 ID
+ *   REC_FOLDER_ID       : (선택) 상담 녹음 저장 폴더 ID. 비우면 '가맹상담 녹음' 폴더 자동 생성
+ *   TRANSCRIBE_MODEL    : (선택) 녹음을 글로 바꿀 모델. 비우면 gpt-4o-transcribe
+ *   SUMMARY_MODEL       : (선택) 상담 요약 모델. 비우면 gpt-5.6
+ *
+ * v3.1 변경
+ *   - 내부 전경·벽면 진열에도 공식 로고 이미지를 함께 보내고, 사인 패널·카운터 로고를 공식 로고 그대로 쓰게 함
+ *
+ * v3 변경
+ *   - 샘플 사진 분석 반영: 채널 간판(입체 낱글자), 컬러 '약' 유리 그래픽, 칸막이·앞막이 없는 시스템 진열장, 실제 사진 같은 사실감
+ *   - (선택) OPENAI_IMAGE_QUALITY 속성: low / medium / high
+ *
+ * v2 변경
+ *   - 기준 사진을 긴 변 1536px로 줄여서 보냄 (메모리 오류 해결)
+ *   - '로고' 폴더의 공식 로고 이미지를 함께 보내고, 로고를 새로 그리지 말고 그대로 쓰게 함
+ *   - 외관: 유리창 스티커·문구를 휴베이스 유리창 그래픽으로 교체
+ *   - 벽면 진열: 기존 진열장을 휴베이스 표준 진열장 형태로 교체
+ */
+
+var MAX_REFS = 3;
+
+/** 진열장 사인, 카운터 등에 들어가는 로고 규칙 */
+function LOGO_RULE(hasLogo) {
+  if (!hasLogo) return '휴베이스 로고는 예시 사진에 보이는 로고 모양을 그대로 따르고, 새 모양으로 지어내지 않는다.';
+  return '로고 규칙: 사진 속 모든 휴베이스 로고(카테고리 사인 패널, 카운터 정면 등)는 2번 공식 로고 이미지를 모양, 색, 비율 그대로 작게 옮겨 쓴다. ' +
+    '공식 로고의 십자 심볼은 속이 빈 굵은 선으로 된 십자로, 오른쪽 위 절반은 빨간색 선, 왼쪽 아래 절반은 베이지색 선이 서로 맞물린 모양이며 오른쪽에 빨간 "휴베이스" 글자가 붙는다. ' +
+    '속이 꽉 찬 빨간 십자가, 병원·적십자 십자 기호, 빨간 원 안의 십자는 쓰지 않는다.';
+}
+
+var SCENES = {
+  facade: {
+    label: '외관 정면 간판',
+    folder: '외관',
+    useLogo: true,
+    prompt: function (store, hasLogo) {
+      return [
+        '사진 순서: 1번 사진은 상담 중인 약국의 현재 외관이며 이 사진을 수정한다.',
+        hasLogo ? '2번 사진은 휴베이스 공식 로고로, 십자 심볼의 모양과 색(빨강과 베이지) 기준이다. 그 뒤 사진들은 실제로 시공된 휴베이스 약국 외관이며, 간판 제작 방식과 배치의 기준이다.'
+                : '2번 이후 사진들은 실제로 시공된 휴베이스 약국 외관이며, 간판 제작 방식과 배치의 기준이다.',
+        '목표: 1번 사진 속 약국이 휴베이스 간판 시공을 마친 뒤, 같은 자리에서 다시 찍은 실제 사진처럼 만든다.',
+        '',
+        '그대로 둘 것: 건물 구조, 위층의 창과 간판, 이웃 가게, 도로와 인도, 사람과 차, 카메라 위치와 각도.',
+        '',
+        '간판 (실물 채널 간판):',
+        '1. 기존 1층 간판 자리에 매끈한 흰색 평판 간판 패널을 단다. 건물 외벽이 밝으면 외벽에 바로 붙여도 된다. 패널 윗면에는 얇은 빨간색 띠를 두른다.',
+        '2. 글자와 로고는 인쇄나 스티커가 아니라 채널 간판이다. 낱글자 하나하나를 두께 5~8cm 정도의 입체로 만들어 패널에서 띄워 붙인 형태라서, 글자 옆면 두께가 보이고 패널 위에 글자 그림자가 진다. 사진의 빛 방향에 맞게 그림자와 하이라이트가 생긴다.',
+        '3. 배치는 예시 사진과 같다. 왼쪽에 휴베이스 로고 채널: 흰색 둥근 사각 박스 안에 빨간색 "휴베이스" 글자, 그 바로 오른쪽에 빨강과 베이지가 맞물린 입체 십자 심볼(공식 로고의 십자 모양 그대로, 속이 빈 선 형태). 오른쪽에 약국명 "' + store + '" 낱글자 채널: 진한 남색 굵은 고딕체로 로고보다 크게.',
+        '4. 로고와 글자를 평평하게 그리지 않는다. 로고를 새 모양으로 지어내지 않는다.',
+        '',
+        '유리창과 출입문:',
+        '1. 기존 유리 스티커와 문구(큰 "약" 글자, 의료보험지정약국·병원처방전조제 같은 띠 문구, 홍보물)를 모두 없앤다.',
+        '2. 예시 사진처럼 넓은 유리 한 곳에 휴베이스 "약" 그래픽 시트를 붙인다. 주황색 동그라미 "ㅇ", 파란색 "ㅑ", 분홍색 "ㄱ"이 모여 "약" 자를 이루는 컬러 그래픽이다.',
+        '3. 출입문 유리에 작은 흰 글씨 안내(약국 이름, 운영 시간)를 두고, 유리 아래쪽 허리 높이에 작은 빨간 원형 아이콘이 몇 개 있는 얇은 띠 그래픽을 둔다.',
+        '4. 나머지 유리는 투명하게 두어 매장 안 흰색 진열장이 보이게 한다. 출입문 틀은 빨간색으로 한다.',
+        '',
+        '기둥과 외벽: 간판 아래 기둥과 1층 외벽 마감은 흰색으로 정리하고, 기존 세로형 돌출 간판은 없앤다.',
+        '',
+        '사실감: 원래 사진의 날씨, 시간대, 조명 방향, 색감, 원근, 렌즈 왜곡, 노이즈를 그대로 유지한다. CG나 3D 렌더링처럼 매끈하게 만들지 않고, 같은 자리에서 휴대폰으로 다시 찍은 실제 사진처럼 만든다.',
+        '하지 말 것: 예시 사진의 다른 약국 이름 옮겨 쓰기, 건물이나 공간 넓히기, 없는 층이나 구조물 추가.'
+      ].join('\n');
+    }
+  },
+  interior: {
+    label: '내부 전경',
+    folder: '내부전경',
+    useLogo: true,
+    prompt: function (store, hasLogo) {
+      return [
+        '사진 순서: 1번 사진은 상담 중인 약국의 현재 내부이며 이 사진을 수정한다.',
+        hasLogo ? '2번 사진은 휴베이스 공식 로고다. 그 뒤 사진들은 실제로 시공된 휴베이스 약국 내부이며 인테리어의 기준이다.'
+                : '2번 이후 사진들은 실제로 시공된 휴베이스 약국 내부이며 인테리어의 기준이다.',
+        LOGO_RULE(hasLogo),
+        '목표: 같은 자리에서 휴베이스 리파마시(인테리어 교체) 시공을 마친 뒤 다시 찍은 실제 사진처럼 만든다.',
+        '',
+        '그대로 둘 것: 공간 크기, 천장 높이, 벽과 기둥 위치, 창과 출입문 위치, 카메라 위치와 각도.',
+        '',
+        '바꿀 것 (예시 사진 기준):',
+        '벽면 진열장 형태: 벽에 세운 얇은 금속 기둥(슬롯 레일)에 얇은 흰색 선반을 걸친 시스템 진열장이다. 진열 구간 사이에 두꺼운 세로 칸막이 판이 없고, 선반 앞을 막는 가로 막대나 펜스도 없다. 선반은 벽면을 따라 끊김 없이 이어지고, 선반 앞면에는 작은 가격표만 붙어 있다. 뒤판은 밝은 회색 또는 흰색이다.',
+        '진열장 맨 위: 구간마다 윗부분이 둥글게 굴려진 흰색 카테고리 사인 패널이 앞으로 살짝 나와 있다. 패널에는 굵은 검정 한글 카테고리명(예: 가정상비약, 밴드·응급제품, 어린이건강, 여성건강)과 오른쪽 끝에 작은 휴베이스 로고(공식 로고 그대로)가 있고, 그 아래에 영문 카테고리명이 적힌 얇은 흰색 띠가 있다. 사인 아래쪽에서 은은한 조명이 선반을 비춘다.',
+        '진열장 아래: 손잡이 없는 흰색 평문 하부장이 바닥까지 이어진다.',
+        '가운데 진열대: 허리 높이의 흰색 곤돌라. 선반이 계단식으로 열려 있고 앞 막이가 없다.',
+        '상담 카운터: 흰색. 정면에 작은 "복약상담", "처방전접수" 글자를 두고, 그 옆에는 휴베이스 공식 로고를 작게 붙인다. 글자 앞에 빨간 십자 기호를 따로 그리지 않는다.',
+        '천장: 흰색. 레일 스포트 조명과 매입 다운라이트.',
+        '포인트: 출입문 틀이나 기둥 한 곳을 빨간색으로.',
+        '어수선한 POP, 현수막, 손글씨 안내문은 없애고, 제품은 선반에 가지런히 꽉 차게 둔다.',
+        '',
+        '사실감: 원래 사진의 날씨, 시간대, 조명 방향, 색감, 원근, 렌즈 왜곡, 노이즈를 그대로 유지한다. CG나 3D 렌더링처럼 매끈하게 만들지 않고, 같은 자리에서 휴대폰으로 다시 찍은 실제 사진처럼 만든다.',
+        '하지 말 것: 공간을 실제보다 넓게 보이게 하기, 예시 사진의 약국 이름 옮겨 쓰기.'
+      ].join('\n');
+    }
+  },
+  shelf: {
+    label: '벽면 진열',
+    folder: '벽면진열',
+    useLogo: true,
+    prompt: function (store, hasLogo) {
+      return [
+        '사진 순서: 1번 사진은 상담 중인 약국의 현재 벽면 진열이며 이 사진을 수정한다.',
+        hasLogo ? '2번 사진은 휴베이스 공식 로고다. 그 뒤 사진들은 실제로 시공된 휴베이스 약국의 벽면 진열장이며 진열장 형태의 기준이다.'
+                : '2번 이후 사진들은 실제로 시공된 휴베이스 약국의 벽면 진열장이며 진열장 형태의 기준이다.',
+        LOGO_RULE(hasLogo),
+        '목표: 같은 벽에 휴베이스 진열장을 새로 시공한 뒤 다시 찍은 실제 사진처럼 만든다.',
+        '',
+        '그대로 둘 것: 진열장이 놓인 벽의 위치와 길이, 천장, 바닥, 앞쪽에 보이는 다른 물건, 카메라 위치와 각도.',
+        '',
+        '바꿀 것: 기존 진열장(나무 선반, 유리장, 칸막이 선반)은 정리만 하지 말고 통째로 없앤 뒤, 예시 사진과 같은 휴베이스 진열장으로 새로 짜 넣는다.',
+        '벽면 진열장 형태: 벽에 세운 얇은 금속 기둥(슬롯 레일)에 얇은 흰색 선반을 걸친 시스템 진열장이다. 진열 구간 사이에 두꺼운 세로 칸막이 판이 없고, 선반 앞을 막는 가로 막대나 펜스도 없다. 선반은 벽면을 따라 끊김 없이 이어지고, 선반 앞면에는 작은 가격표만 붙어 있다. 뒤판은 밝은 회색 또는 흰색이다.',
+        '진열장 맨 위: 구간마다 윗부분이 둥글게 굴려진 흰색 카테고리 사인 패널이 앞으로 살짝 나와 있다. 패널에는 굵은 검정 한글 카테고리명(예: 가정상비약, 밴드·응급제품, 어린이건강, 여성건강)과 오른쪽 끝에 작은 휴베이스 로고(공식 로고 그대로)가 있고, 그 아래에 영문 카테고리명이 적힌 얇은 흰색 띠가 있다. 사인 아래쪽에서 은은한 조명이 선반을 비춘다.',
+        '진열장 아래: 손잡이 없는 흰색 평문 하부장이 바닥까지 이어진다.',
+        '제품: 빈틈없이 꽉 차게, 정면을 향해 가지런히, 같은 종류끼리 세로로 묶어 진열한다. 밴드처럼 작은 제품은 걸이 고리에 건다.',
+        '',
+        '사실감: 원래 사진의 날씨, 시간대, 조명 방향, 색감, 원근, 렌즈 왜곡, 노이즈를 그대로 유지한다. CG나 3D 렌더링처럼 매끈하게 만들지 않고, 같은 자리에서 휴대폰으로 다시 찍은 실제 사진처럼 만든다.',
+        '하지 말 것: 기존 진열장의 나무색이나 칸막이 남기기, 선반 앞에 가로 막대 만들기, 실제로 없는 브랜드 로고를 크게 만들기.'
+      ].join('\n');
+    }
+  }
+};
+
+function doGet() {
+  return ContentService.createTextOutput('휴베이스 가맹상담 에이전트 서버가 동작 중입니다. 화면은 GitHub Pages 주소로 여세요.');
+}
+
+/** 태블릿 화면이 부르는 기능 목록 (여기 있는 것만 부를 수 있음) */
+var API = {
+  getSetup: function () { var s = getSetup(); s.data = COMPARE_DATA; return s; },
+  synthesize: synthesize,
+  startRecordingUpload: startRecordingUpload,
+  uploadRecordingPart: uploadRecordingPart,
+  transcribeRecording: transcribeRecording,
+  getCasePhotos: getCasePhotos,
+  getSimilarCases: getSimilarCases,
+  summarizeTranscript: summarizeTranscript
+};
+
+function doPost(e) {
+  var out;
+  try {
+    var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    checkCode_(req.code);
+    var fn = API[req.fn];
+    if (!fn) throw new Error('알 수 없는 요청입니다.');
+    out = { ok: true, result: fn.apply(null, req.args || []) };
+  } catch (err) {
+    out = { ok: false, error: (err && err.message) || String(err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** 접속 코드 확인. 10분에 10번 넘게 틀리면 잠시 막음 */
+function checkCode_(code) {
+  var want = PropertiesService.getScriptProperties().getProperty('ACCESS_CODE');
+  if (!want) throw new Error('서버에 접속 코드(ACCESS_CODE)가 설정되지 않았습니다.');
+  var cache = CacheService.getScriptCache();
+  var fails = Number(cache.get('fails') || 0);
+  if (fails >= 10) throw new Error('접속 코드를 여러 번 틀려 10분 동안 막혔습니다. 잠시 후 다시 시도해 주세요.');
+  if (String(code || '') !== want) {
+    cache.put('fails', String(fails + 1), 600);
+    throw new Error('접속 코드가 맞지 않습니다.');
+  }
+}
+
+/** 화면에 장면 목록과 설정 상태를 알려 줌 (키 값은 보내지 않음) */
+function getSetup() {
+  var p = PropertiesService.getScriptProperties();
+  var folderError = '';
+  ['REF_FOLDER_ID', 'OUTPUT_FOLDER_ID'].forEach(function (n) {
+    try { folderFromProp_(n); } catch (e) { folderError += e.message + ' '; }
+  });
+  var logos = [];
+  try { logos = listRefs_('로고').map(function (f) { return f.getName(); }); } catch (e) {}
+  var scenes = Object.keys(SCENES).map(function (k) {
+    var refs = [];
+    try { refs = listRefs_(SCENES[k].folder).map(function (f) { return f.getName(); }); } catch (e) {}
+    return { key: k, label: SCENES[k].label, refs: refs, useLogo: SCENES[k].useLogo };
+  });
+  return {
+    folderError: folderError.trim(),
+    hasKey: !!p.getProperty('OPENAI_API_KEY'),
+    hasFolder: !!p.getProperty('REF_FOLDER_ID') && !folderError,
+    hasLogo: logos.length > 0,
+    model: p.getProperty('OPENAI_IMAGE_MODEL') || 'gpt-image-2',
+    maxRefs: MAX_REFS,
+    scenes: scenes
+  };
+}
+
+/** 지시문 미리보기 */
+function getPrompt(sceneKey, store) {
+  var s = SCENES[sceneKey];
+  if (!s) throw new Error('알 수 없는 장면입니다.');
+  var hasLogo = false;
+  try { hasLogo = s.useLogo && listRefs_('로고').length > 0; } catch (e) {}
+  return s.prompt(store || '약국', hasLogo);
+}
+
+/**
+ * 합성 실행
+ * @param {string} sceneKey facade | interior | shelf
+ * @param {string} dataUrl  태블릿에서 찍은 사진 (data:image/jpeg;base64,...)
+ * @param {string} store    약국명 (간판 글자)
+ */
+function synthesize(sceneKey, dataUrl, store) {
+  var started = Date.now();
+  var p = PropertiesService.getScriptProperties();
+  var key = p.getProperty('OPENAI_API_KEY');
+  if (!key) throw new Error('스크립트 속성에 OPENAI_API_KEY가 없습니다.');
+  var scene = SCENES[sceneKey];
+  if (!scene) throw new Error('알 수 없는 장면입니다.');
+
+  var m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('사진 형식을 읽지 못했습니다.');
+  var site = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], 'site.jpg');
+
+  var logo = scene.useLogo ? listRefs_('로고').slice(0, 1).map(refBlob_) : [];
+  var refs = listRefs_(scene.folder).slice(0, MAX_REFS).map(refBlob_);
+  var prompt = scene.prompt(store || '약국', logo.length > 0);
+  var model = p.getProperty('OPENAI_IMAGE_MODEL') || 'gpt-image-2';
+
+  var images = [site].concat(logo, refs);
+  var fields = [['model', model], ['prompt', prompt], ['n', '1']];
+  var quality = p.getProperty('OPENAI_IMAGE_QUALITY');
+  if (quality) fields.push(['quality', quality]);
+  var body = multipart_(fields, images);
+
+  var res = UrlFetchApp.fetch('https://api.openai.com/v1/images/edits', {
+    method: 'post',
+    contentType: 'multipart/form-data; boundary=' + body.boundary,
+    payload: body.bytes,
+    headers: { Authorization: 'Bearer ' + key },
+    muteHttpExceptions: true
+  });
+  body = null;
+
+  var code = res.getResponseCode();
+  var json = {};
+  try { json = JSON.parse(res.getContentText()); } catch (e) {}
+  if (code !== 200 || !json.data || !json.data[0] || !json.data[0].b64_json) {
+    var msg = (json.error && json.error.message) || res.getContentText().slice(0, 300);
+    throw new Error('합성 실패 (' + code + '): ' + msg);
+  }
+
+  var b64 = json.data[0].b64_json;
+  var saved = '';
+  var out = folderFromProp_('OUTPUT_FOLDER_ID');
+  if (out) {
+    var stamp = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd_HHmmss');
+    saved = out.createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'image/png',
+      stamp + '_' + scene.label + '_' + (store || '약국') + '.png')).getUrl();
+  }
+
+  return {
+    image: 'data:image/png;base64,' + b64,
+    seconds: Math.round((Date.now() - started) / 100) / 10,
+    refs: refs.map(function (b) { return b.getName(); }),
+    logo: logo.length > 0,
+    model: model,
+    saved: saved
+  };
+}
+
+/**
+ * 기준 사진을 긴 변 1536px 정도로 줄여서 가져옴 (드라이브 썸네일 기능 사용).
+ * 줄이기에 실패하면 4MB 이하 원본만 그대로 씀.
+ */
+function refBlob_(file) {
+  try {
+    var r = UrlFetchApp.fetch('https://drive.google.com/thumbnail?sz=w1536&id=' + file.getId(), {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    var h = r.getHeaders();
+    var type = String(h['Content-Type'] || h['content-type'] || '');
+    if (r.getResponseCode() === 200 && type.indexOf('image/') === 0) {
+      return r.getBlob().setName(file.getName());
+    }
+  } catch (e) {}
+  if (file.getSize() <= 4 * 1024 * 1024) return file.getBlob();
+  throw new Error('기준 사진 "' + file.getName() + '"이 너무 큽니다 (' +
+    Math.round(file.getSize() / 1048576) + 'MB). 긴 변 2000픽셀 이하로 줄여서 다시 넣어 주세요.');
+}
+
+/**
+ * 스크립트 속성의 폴더를 엶. 주소 전체를 넣었거나 앞뒤 공백이 있어도 ID만 골라냄.
+ */
+function folderFromProp_(name) {
+  var raw = PropertiesService.getScriptProperties().getProperty(name);
+  if (!raw) return null;
+  var v = String(raw).trim();
+  var m = /folders\/([A-Za-z0-9_-]+)/.exec(v) || /[?&]id=([A-Za-z0-9_-]+)/.exec(v);
+  var id = m ? m[1] : v.replace(/[?#].*$/, '').replace(/\/+$/, '');
+  try {
+    return DriveApp.getFolderById(id);
+  } catch (e) {
+    throw new Error(name + ' 폴더를 찾지 못했습니다. 넣은 값: "' + v + '". ' +
+      '폴더 주소 drive.google.com/drive/folders/ 뒤의 글자만 넣었는지, ' +
+      '그 폴더가 이 스크립트를 만든 계정의 드라이브에 있거나 그 계정에 공유되어 있는지 확인해 주세요.');
+  }
+}
+
+function listRefs_(subName) {
+  var root = folderFromProp_('REF_FOLDER_ID');
+  if (!root) return [];
+  var subs = root.getFoldersByName(subName);
+  if (!subs.hasNext()) return [];
+  var it = subs.next().getFiles(), list = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    if (/^image\/(jpeg|png|webp)$/.test(f.getMimeType())) list.push(f);
+  }
+  list.sort(function (a, b) { return a.getName() < b.getName() ? -1 : 1; });
+  return list;
+}
+
+/** 같은 이름(image[])의 파일을 여러 개 보내기 위해 multipart 본문을 한 번에 만듦 */
+function multipart_(fields, blobs, fileField) {
+  fileField = fileField || 'image[]';
+  var boundary = '----hubase' + Utilities.getUuid().replace(/-/g, '');
+  var parts = [];
+  var text = function (s) { parts.push(Utilities.newBlob(s).getBytes()); };
+  fields.forEach(function (f) {
+    text('--' + boundary + '\r\nContent-Disposition: form-data; name="' + f[0] + '"\r\n\r\n' + f[1] + '\r\n');
+  });
+  blobs.forEach(function (blob, i) {
+    var type = blob.getContentType() || 'image/jpeg';
+    var ext = (type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+    text('--' + boundary + '\r\nContent-Disposition: form-data; name="' + fileField + '"; filename="' + (blob.getName() || ('file' + i + '.' + ext)) +
+      '"\r\nContent-Type: ' + type + '\r\n\r\n');
+    parts.push(blob.getBytes());
+    text('\r\n');
+  });
+  text('--' + boundary + '--\r\n');
+  return { boundary: boundary, bytes: [].concat.apply([], parts) };
+}
+
+/* ===== 상담 녹음 저장 =====
+ * 태블릿 음성 녹음 앱으로 녹음한 파일을 드라이브에 저장합니다.
+ * 저장 폴더: 스크립트 속성 REC_FOLDER_ID. 없으면 내 드라이브에 '가맹상담 녹음' 폴더를 만듭니다.
+ * 큰 파일도 메모리 문제 없이 올리도록, 드라이브 '이어 올리기(resumable upload)'로 4MB씩 보냅니다.
+ */
+function recFolder_() {
+  var f = folderFromProp_('REC_FOLDER_ID');
+  if (f) return f;
+  var it = DriveApp.getRootFolder().getFoldersByName('가맹상담 녹음');
+  return it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder('가맹상담 녹음');
+}
+
+function startRecordingUpload(title, fileName, mime, size, temp) {
+  size = Number(size);
+  if (!(size > 0)) throw new Error('녹음 파일이 비어 있습니다.');
+  if (size > 500 * 1024 * 1024) throw new Error('녹음 파일이 너무 큽니다 (500MB 초과).');
+  var ext = (String(fileName || '').match(/\.([A-Za-z0-9]{1,5})$/) || [, 'm4a'])[1].toLowerCase();
+  var type = String(mime || '').split(';')[0] || (ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : 'audio/mp4');
+  var safe = String(title || '가맹상담 녹음').replace(/[\\/:*?"<>|#]/g, ' ').trim();
+  var stamp = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd_HHmm');
+  var res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+    method: 'post',
+    contentType: 'application/json; charset=UTF-8',
+    payload: JSON.stringify({ name: (temp ? '임시_' : '') + safe + ' ' + stamp + '.' + ext, parents: [(temp ? recTemp_() : recFolder_()).getId()], mimeType: type }),
+    headers: {
+      Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+      'X-Upload-Content-Type': type,
+      'X-Upload-Content-Length': String(size)
+    },
+    muteHttpExceptions: true
+  });
+  var h = res.getHeaders(), loc = h.Location || h.location;
+  if (res.getResponseCode() !== 200 || !loc) throw new Error('저장 시작 실패 (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 200));
+  var id = 'rec' + Date.now();
+  CacheService.getScriptCache().put(id, JSON.stringify({ url: loc, type: type }), 21600);
+  return id;
+}
+
+function uploadRecordingPart(id, offset, total, b64) {
+  var s = CacheService.getScriptCache().get(id);
+  if (!s) throw new Error('저장 시간이 지났습니다. 다시 저장해 주세요.');
+  s = JSON.parse(s);
+  var bytes = Utilities.base64Decode(b64);
+  var end = Number(offset) + bytes.length - 1;
+  var res = UrlFetchApp.fetch(s.url, {
+    method: 'put',
+    contentType: s.type,
+    payload: bytes,
+    headers: { 'Content-Range': 'bytes ' + offset + '-' + end + '/' + total },
+    muteHttpExceptions: true,
+    followRedirects: false
+  });
+  var code = res.getResponseCode();
+  if (code === 308) return { next: end + 1 };
+  if (code === 200 || code === 201) {
+    CacheService.getScriptCache().remove(id);
+    var fid = JSON.parse(res.getContentText()).id;
+    return { url: 'https://drive.google.com/file/d/' + fid + '/view' };
+  }
+  throw new Error('저장 실패 (' + code + '): ' + res.getContentText().slice(0, 200));
+}
+
+/* ===== 비교기준표 (조건 조합별 영업일당 POS 매출 범위, 2025-11 ~ 2026-10, 익명, 5곳 이상 묶음) =====
+ * [기준, 조건, 약국 수, 하위 25%, 중앙값, 상위 25%] (단위 만원)
+ */
+var COMPARE_DATA = [
+  ["평수", "10평 이하", 61, 33.9, 50.3, 87.2],
+  ["평수", "11~15평", 101, 48.4, 74.3, 110.6],
+  ["평수", "16~20평", 110, 56.4, 79.7, 121.0],
+  ["평수", "21~30평", 112, 60.6, 102.0, 144.4],
+  ["평수", "31~50평", 57, 62.9, 109.5, 187.8],
+  ["평수", "50평 초과", 10, 118.7, 178.2, 359.4],
+  ["지역", "광역시", 117, 48.0, 71.4, 113.1],
+  ["지역", "기타 지역", 116, 62.5, 89.4, 129.0],
+  ["지역", "수도권", 218, 47.6, 82.6, 131.7],
+  ["입지 유형(주력 처방처)", "2차병원", 32, 61.4, 89.9, 142.8],
+  ["입지 유형(주력 처방처)", "가정의학과", 55, 55.6, 87.7, 131.1],
+  ["입지 유형(주력 처방처)", "기타 의원", 52, 51.8, 79.1, 144.9],
+  ["입지 유형(주력 처방처)", "내과", 91, 51.0, 78.5, 114.0],
+  ["입지 유형(주력 처방처)", "비뇨의학과", 15, 52.5, 67.8, 114.9],
+  ["입지 유형(주력 처방처)", "소아청소년과", 34, 49.6, 74.5, 102.7],
+  ["입지 유형(주력 처방처)", "안과", 27, 45.3, 77.0, 129.1],
+  ["입지 유형(주력 처방처)", "이비인후과", 55, 62.6, 100.1, 147.2],
+  ["입지 유형(주력 처방처)", "정형외과", 37, 43.9, 89.2, 152.6],
+  ["입지 유형(주력 처방처)", "종합·상급종합병원", 21, 38.9, 83.4, 105.8],
+  ["입지 유형(주력 처방처)", "치과", 12, 58.6, 100.2, 164.4],
+  ["입지 유형(주력 처방처)", "피부과", 20, 47.6, 68.0, 103.3],
+  ["휴베이스 가입 기간", "1~3년", 78, 37.3, 78.8, 144.9],
+  ["휴베이스 가입 기간", "1년 미만", 8, 95.5, 113.9, 128.7],
+  ["휴베이스 가입 기간", "3~5년", 64, 52.6, 82.7, 124.2],
+  ["휴베이스 가입 기간", "5년 이상", 301, 53.4, 81.8, 122.9],
+  ["평수 x 지역", "10평 이하 / 광역시", 8, 28.5, 32.7, 76.7],
+  ["평수 x 지역", "10평 이하 / 기타 지역", 7, 29.9, 52.6, 133.7],
+  ["평수 x 지역", "10평 이하 / 수도권", 46, 36.8, 50.7, 87.2],
+  ["평수 x 지역", "11~15평 / 광역시", 23, 41.6, 66.4, 95.8],
+  ["평수 x 지역", "11~15평 / 기타 지역", 19, 59.6, 77.0, 102.4],
+  ["평수 x 지역", "11~15평 / 수도권", 59, 48.6, 72.1, 114.1],
+  ["평수 x 지역", "16~20평 / 광역시", 31, 55.5, 71.4, 113.7],
+  ["평수 x 지역", "16~20평 / 기타 지역", 28, 58.0, 82.5, 104.1],
+  ["평수 x 지역", "16~20평 / 수도권", 51, 59.0, 78.6, 137.6],
+  ["평수 x 지역", "21~30평 / 광역시", 33, 43.3, 72.8, 110.3],
+  ["평수 x 지역", "21~30평 / 기타 지역", 36, 67.4, 100.2, 130.0],
+  ["평수 x 지역", "21~30평 / 수도권", 43, 76.5, 117.2, 177.1],
+  ["평수 x 지역", "31~50평 / 광역시", 19, 53.8, 72.4, 174.5],
+  ["평수 x 지역", "31~50평 / 기타 지역", 24, 84.1, 122.4, 197.9],
+  ["평수 x 지역", "31~50평 / 수도권", 14, 69.1, 109.7, 140.7],
+  ["평수 x 지역", "50평 초과 / 수도권", 5, 203.2, 325.2, 540.2],
+  ["입지 유형 x 지역", "2차병원 / 광역시", 13, 53.3, 80.8, 114.9],
+  ["입지 유형 x 지역", "2차병원 / 기타 지역", 9, 91.9, 131.6, 161.7],
+  ["입지 유형 x 지역", "2차병원 / 수도권", 10, 51.3, 73.6, 190.0],
+  ["입지 유형 x 지역", "가정의학과 / 광역시", 10, 58.0, 96.6, 125.2],
+  ["입지 유형 x 지역", "가정의학과 / 기타 지역", 20, 68.5, 84.8, 129.6],
+  ["입지 유형 x 지역", "가정의학과 / 수도권", 25, 57.4, 88.3, 131.3],
+  ["입지 유형 x 지역", "기타 의원 / 광역시", 11, 56.2, 67.7, 122.5],
+  ["입지 유형 x 지역", "기타 의원 / 기타 지역", 12, 87.4, 110.0, 154.7],
+  ["입지 유형 x 지역", "기타 의원 / 수도권", 29, 44.0, 59.5, 147.4],
+  ["입지 유형 x 지역", "내과 / 광역시", 25, 49.5, 70.9, 110.3],
+  ["입지 유형 x 지역", "내과 / 기타 지역", 22, 74.8, 95.2, 125.1],
+  ["입지 유형 x 지역", "내과 / 수도권", 44, 38.3, 75.8, 113.9],
+  ["입지 유형 x 지역", "비뇨의학과 / 수도권", 7, 52.5, 67.8, 114.7],
+  ["입지 유형 x 지역", "소아청소년과 / 광역시", 10, 42.6, 60.3, 90.4],
+  ["입지 유형 x 지역", "소아청소년과 / 기타 지역", 5, 77.2, 116.1, 152.0],
+  ["입지 유형 x 지역", "소아청소년과 / 수도권", 19, 50.7, 71.9, 102.3],
+  ["입지 유형 x 지역", "안과 / 광역시", 6, 57.4, 89.2, 156.0],
+  ["입지 유형 x 지역", "안과 / 기타 지역", 7, 44.0, 72.0, 97.3],
+  ["입지 유형 x 지역", "안과 / 수도권", 14, 48.8, 100.1, 131.9],
+  ["입지 유형 x 지역", "이비인후과 / 광역시", 19, 60.5, 101.9, 145.3],
+  ["입지 유형 x 지역", "이비인후과 / 기타 지역", 10, 60.5, 67.3, 105.3],
+  ["입지 유형 x 지역", "이비인후과 / 수도권", 26, 64.0, 111.4, 170.1],
+  ["입지 유형 x 지역", "정형외과 / 기타 지역", 11, 51.0, 89.2, 142.4],
+  ["입지 유형 x 지역", "정형외과 / 수도권", 25, 43.9, 101.3, 152.6],
+  ["입지 유형 x 지역", "종합·상급종합병원 / 광역시", 10, 32.6, 41.1, 65.7],
+  ["입지 유형 x 지역", "종합·상급종합병원 / 기타 지역", 5, 85.7, 88.0, 89.0],
+  ["입지 유형 x 지역", "종합·상급종합병원 / 수도권", 6, 72.0, 107.0, 126.6],
+  ["입지 유형 x 지역", "치과 / 수도권", 5, 100.2, 125.7, 162.5],
+  ["입지 유형 x 지역", "피부과 / 광역시", 5, 35.6, 43.5, 73.1],
+  ["입지 유형 x 지역", "피부과 / 기타 지역", 7, 48.8, 57.9, 84.4],
+  ["입지 유형 x 지역", "피부과 / 수도권", 8, 73.1, 84.6, 105.2],
+  ["평수 x 입지 유형", "10평 이하 / 기타 의원", 10, 38.4, 62.2, 168.4],
+  ["평수 x 입지 유형", "10평 이하 / 내과", 12, 28.5, 42.0, 59.2],
+  ["평수 x 입지 유형", "10평 이하 / 소아청소년과", 5, 48.5, 93.2, 93.3],
+  ["평수 x 입지 유형", "10평 이하 / 이비인후과", 6, 46.8, 57.1, 68.8],
+  ["평수 x 입지 유형", "10평 이하 / 정형외과", 9, 22.9, 43.9, 101.3],
+  ["평수 x 입지 유형", "11~15평 / 가정의학과", 18, 59.8, 76.0, 109.9],
+  ["평수 x 입지 유형", "11~15평 / 기타 의원", 16, 43.8, 74.1, 124.7],
+  ["평수 x 입지 유형", "11~15평 / 내과", 21, 32.3, 74.1, 91.8],
+  ["평수 x 입지 유형", "11~15평 / 소아청소년과", 11, 46.7, 60.3, 92.0],
+  ["평수 x 입지 유형", "11~15평 / 안과", 8, 53.9, 72.0, 86.0],
+  ["평수 x 입지 유형", "11~15평 / 이비인후과", 7, 44.7, 53.8, 127.7],
+  ["평수 x 입지 유형", "11~15평 / 정형외과", 10, 51.0, 77.5, 117.5],
+  ["평수 x 입지 유형", "16~20평 / 2차병원", 9, 53.3, 63.6, 71.7],
+  ["평수 x 입지 유형", "16~20평 / 가정의학과", 13, 73.4, 90.5, 134.8],
+  ["평수 x 입지 유형", "16~20평 / 기타 의원", 17, 58.7, 61.2, 100.9],
+  ["평수 x 입지 유형", "16~20평 / 내과", 17, 63.4, 94.0, 110.3],
+  ["평수 x 입지 유형", "16~20평 / 소아청소년과", 10, 53.9, 74.5, 125.6],
+  ["평수 x 입지 유형", "16~20평 / 안과", 7, 38.5, 117.2, 151.8],
+  ["평수 x 입지 유형", "16~20평 / 이비인후과", 16, 63.7, 101.0, 133.3],
+  ["평수 x 입지 유형", "16~20평 / 정형외과", 8, 47.9, 71.1, 143.7],
+  ["평수 x 입지 유형", "16~20평 / 피부과", 6, 47.5, 69.1, 101.5],
+  ["평수 x 입지 유형", "21~30평 / 2차병원", 8, 121.4, 139.2, 177.3],
+  ["평수 x 입지 유형", "21~30평 / 가정의학과", 16, 51.0, 88.8, 165.0],
+  ["평수 x 입지 유형", "21~30평 / 기타 의원", 6, 119.4, 135.1, 180.8],
+  ["평수 x 입지 유형", "21~30평 / 내과", 28, 65.0, 95.9, 121.5],
+  ["평수 x 입지 유형", "21~30평 / 소아청소년과", 5, 39.2, 104.0, 113.2],
+  ["평수 x 입지 유형", "21~30평 / 안과", 6, 65.1, 133.7, 182.9],
+  ["평수 x 입지 유형", "21~30평 / 이비인후과", 21, 72.8, 110.4, 170.5],
+  ["평수 x 입지 유형", "21~30평 / 정형외과", 5, 42.4, 53.8, 182.4],
+  ["평수 x 입지 유형", "21~30평 / 종합·상급종합병원", 6, 30.3, 37.6, 42.2],
+  ["평수 x 입지 유형", "21~30평 / 치과", 5, 14.3, 50.2, 86.0],
+  ["평수 x 입지 유형", "31~50평 / 2차병원", 7, 86.1, 91.9, 183.6],
+  ["평수 x 입지 유형", "31~50평 / 내과", 11, 66.2, 118.8, 164.7],
+  ["평수 x 입지 유형", "31~50평 / 이비인후과", 5, 92.4, 130.3, 160.3],
+  ["평수 x 입지 유형", "31~50평 / 정형외과", 5, 109.5, 128.8, 155.9],
+  ["평수 x 입지 유형", "31~50평 / 종합·상급종합병원", 7, 58.9, 83.4, 87.4],
+  ["평수 x 입지 유형", "31~50평 / 피부과", 5, 62.8, 138.2, 224.1],
+  ["평수 x 입지 유형 x 지역", "10평 이하 / 기타 의원 / 수도권", 8, 35.9, 50.9, 72.4],
+  ["평수 x 입지 유형 x 지역", "10평 이하 / 내과 / 수도권", 10, 33.8, 48.8, 69.1],
+  ["평수 x 입지 유형 x 지역", "10평 이하 / 정형외과 / 수도권", 7, 40.3, 49.8, 126.9],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 가정의학과 / 수도권", 12, 52.1, 71.9, 95.2],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 기타 의원 / 수도권", 9, 56.4, 104.5, 190.2],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 내과 / 광역시", 6, 43.3, 84.8, 97.9],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 내과 / 수도권", 13, 20.1, 54.2, 89.1],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 소아청소년과 / 수도권", 8, 50.9, 59.4, 90.5],
+  ["평수 x 입지 유형 x 지역", "11~15평 / 정형외과 / 수도권", 7, 53.5, 65.5, 116.3],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 2차병원 / 광역시", 5, 53.3, 54.9, 80.8],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 가정의학과 / 기타 지역", 7, 58.6, 83.8, 127.5],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 가정의학과 / 수도권", 6, 80.4, 99.8, 128.4],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 기타 의원 / 광역시", 6, 61.5, 78.6, 98.1],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 기타 의원 / 수도권", 9, 47.3, 59.2, 61.2],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 내과 / 광역시", 5, 63.4, 71.4, 94.0],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 내과 / 기타 지역", 6, 82.5, 95.2, 113.4],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 내과 / 수도권", 6, 69.8, 100.4, 139.6],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 소아청소년과 / 수도권", 6, 57.6, 76.6, 125.6],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 안과 / 광역시", 5, 56.1, 117.2, 169.0],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 이비인후과 / 수도권", 9, 63.6, 119.6, 164.6],
+  ["평수 x 입지 유형 x 지역", "16~20평 / 정형외과 / 수도권", 5, 44.3, 132.0, 178.6],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 가정의학과 / 기타 지역", 7, 82.9, 87.7, 153.0],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 가정의학과 / 수도권", 5, 118.9, 159.2, 247.8],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 내과 / 광역시", 6, 55.4, 63.5, 99.2],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 내과 / 기타 지역", 10, 70.7, 95.9, 105.3],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 내과 / 수도권", 12, 73.7, 108.5, 143.9],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 이비인후과 / 광역시", 6, 80.3, 105.5, 154.9],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 이비인후과 / 기타 지역", 5, 65.7, 68.0, 114.0],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 이비인후과 / 수도권", 10, 93.8, 114.8, 185.4],
+  ["평수 x 입지 유형 x 지역", "21~30평 / 종합·상급종합병원 / 광역시", 5, 36.2, 38.9, 43.3],
+  ["평수 x 입지 유형 x 지역", "31~50평 / 내과 / 광역시", 5, 61.5, 70.9, 118.8]
+];
+
+/* ===== 녹음 → 글 변환 → 상담 요약 =====
+ * 1) transcribeRecording: 녹음을 OpenAI로 글로 바꾸고 '가맹상담 녹음' 폴더에 '_전사.txt'로 저장.
+ *    태블릿에서 요약용으로 잠깐 올린 녹음(removeAudio=true)은 글로 바꾼 뒤 드라이브에서 영구 삭제
+ * 2) summarizeTranscript: 전사본을 상담 보고 항목(요약, 니즈, 반응, 질문과 답변, 다음 액션)으로 정리
+ * OpenAI 전사 파일 한도는 25MB입니다. 브라우저 녹음(32kbps)은 약 100분까지 들어갑니다.
+ */
+var CONSULT_WORDS = '휴베이스, 가맹, 가맹상담, 리파마시, 매약, 조제, 처방전, 처방 건수, 객단가, 단골, 복약상담, 평수, 양수, 양도양수, 개국, 줌코칭, HIC, 개국플랜세미나, 마이휴베이스, 비비웨어, 휴몰';
+
+function transcribeRecording(fileId, removeAudio) {
+  var p = PropertiesService.getScriptProperties();
+  var key = p.getProperty('OPENAI_API_KEY');
+  if (!key) throw new Error('스크립트 속성에 OPENAI_API_KEY가 없습니다.');
+  var file = DriveApp.getFileById(String(fileId));
+  if (file.getSize() > 25 * 1024 * 1024) {
+    throw new Error('녹음 파일이 25MB를 넘어 글로 바꿀 수 없습니다 (' + Math.round(file.getSize() / 1048576) + 'MB). 녹음 앱 음질을 낮추거나 나눠서 녹음해 주세요.');
+  }
+  var model = p.getProperty('TRANSCRIBE_MODEL') || 'gpt-4o-transcribe';
+  var fields = [['model', model], ['response_format', 'json'],
+    ['prompt', '약국 가맹상담 대화입니다. 자주 나오는 말: ' + CONSULT_WORDS]];
+  if (model.indexOf('gpt-transcribe') !== 0) fields.push(['language', 'ko']);
+  var blob = file.getBlob().setName(file.getName());
+  var body = multipart_(fields, [blob], 'file');
+  var res = UrlFetchApp.fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'post',
+    contentType: 'multipart/form-data; boundary=' + body.boundary,
+    payload: body.bytes,
+    headers: { Authorization: 'Bearer ' + key },
+    muteHttpExceptions: true
+  });
+  var json = {};
+  try { json = JSON.parse(res.getContentText()); } catch (e) {}
+  if (res.getResponseCode() !== 200 || typeof json.text !== 'string') {
+    throw new Error('글로 바꾸기 실패 (' + res.getResponseCode() + '): ' + ((json.error && json.error.message) || res.getContentText().slice(0, 200)));
+  }
+  var name = file.getName().replace(/^임시_/, '').replace(/\.[^.]+$/, '') + '_전사.txt';
+  var parent = removeAudio ? recFolder_() : (file.getParents().hasNext() ? file.getParents().next() : recFolder_());
+  if (removeAudio) deleteForever_(file);
+  var txt = parent.createFile(name, json.text, MimeType.PLAIN_TEXT);
+  return { text: json.text, url: txt.getUrl(), chars: json.text.length };
+}
+
+function summarizeTranscript(text, ctx) {
+  var p = PropertiesService.getScriptProperties();
+  var key = p.getProperty('OPENAI_API_KEY');
+  if (!key) throw new Error('스크립트 속성에 OPENAI_API_KEY가 없습니다.');
+  if (!text || String(text).trim().length < 20) throw new Error('전사본이 너무 짧아 요약할 수 없습니다.');
+  var model = p.getProperty('SUMMARY_MODEL') || 'gpt-5.6';
+  var str = { type: 'string' };
+  var schema = {
+    type: 'object', additionalProperties: false,
+    required: ['summary', 'profile', 'needs', 'reaction', 'qna', 'next_actions', 'check_items'],
+    properties: {
+      summary: str,
+      profile: {
+        type: 'object', additionalProperties: false,
+        required: ['age_band', 'pharmacist_years', 'operating_years', 'school', 'store_status', 'size_pyeong', 'main_prescriber'],
+        properties: { age_band: str, pharmacist_years: str, operating_years: str, school: str, store_status: str, size_pyeong: str, main_prescriber: str }
+      },
+      needs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['area', 'quote'],
+        properties: { area: { type: 'string', enum: ['인테리어(리파마시)', '매출·객단가 개선', '운영 효율·인력', '상담·단골 관리', '개국 과정 지원', '기타'] }, quote: str } } },
+      reaction: { type: 'object', additionalProperties: false, required: ['likelihood', 'reason'],
+        properties: { likelihood: { type: 'string', enum: ['상', '중', '하', '판단 어려움'] }, reason: str } },
+      qna: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['q', 'a'], properties: { q: str, a: str } } },
+      next_actions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['action', 'when'], properties: { action: str, when: str } } },
+      check_items: { type: 'array', items: str }
+    }
+  };
+  var instructions = [
+    '너는 휴베이스 약국사업부문의 가맹상담 기록 담당자다. 아래는 휴베이스 가맹상담 담당자와 약사가 나눈 상담 녹음의 전사본이다.',
+    '전사본에 있는 내용만 정리한다. 녹음에 없는 사실, 숫자, 이름을 지어내지 않는다. 말하지 않은 항목은 빈 문자열 또는 빈 배열로 둔다.',
+    'summary: 상담 전체를 3~5문장으로 요약한다.',
+    'profile: 약사가 직접 말한 연령대, 약사 연차, 약국 운영 연차, 출신교, 약국 상황(기존 운영/양수 예정/개국 예정 등), 평수, 주력 처방처만 적는다.',
+    'needs: 약사가 하고 싶다고 말한 것. quote에는 약사가 말한 표현을 그대로 옮긴다(요약하거나 바꾸지 않음).',
+    'reaction: 가맹에 대한 약사의 반응과 가맹 가능성을 상/중/하로 판단하고, 판단 근거가 된 약사의 말이나 태도를 reason에 적는다. 근거가 부족하면 판단 어려움.',
+    'qna: 약사가 한 질문과 상담 담당자의 답변.',
+    'next_actions: 상담 중에 약속하거나 정한 후속 행동과 시기(시기를 말하지 않았으면 빈 문자열).',
+    'check_items: 사람 이름, 약국 이름, 숫자처럼 잘못 받아 적혔을 수 있어 담당자가 다시 확인해야 할 부분.',
+    '가맹 후 매출이 얼마 오른다는 식의 예측이나 수익 약속 문장은 만들지 않는다. 상담 담당자가 그런 말을 했다면 check_items에 "수익 관련 발언 확인 필요"로 표시한다.'
+  ].join('\n');
+  var input = (ctx ? '상담 기본 정보: ' + JSON.stringify(ctx) + '\n\n' : '') + '전사본:\n' + String(text).slice(0, 120000);
+  var res = UrlFetchApp.fetch('https://api.openai.com/v1/responses', {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      model: model,
+      instructions: instructions,
+      input: input,
+      text: { format: { type: 'json_schema', name: 'consult_summary', strict: true, schema: schema } }
+    }),
+    headers: { Authorization: 'Bearer ' + key },
+    muteHttpExceptions: true
+  });
+  var json = {};
+  try { json = JSON.parse(res.getContentText()); } catch (e) {}
+  if (res.getResponseCode() !== 200) {
+    throw new Error('요약 실패 (' + res.getResponseCode() + '): ' + ((json.error && json.error.message) || res.getContentText().slice(0, 200)));
+  }
+  var out = json.output_text || '';
+  if (!out && json.output) {
+    json.output.forEach(function (item) {
+      (item.content || []).forEach(function (c) { if (c.type === 'output_text' && c.text) out += c.text; });
+    });
+  }
+  try { return JSON.parse(out); } catch (e) { throw new Error('요약 결과를 읽지 못했습니다. 다시 시도해 주세요.'); }
+}
+
+/* ===== B1·B2 사례 사진 =====
+ * 기준 사진 폴더(REF_FOLDER_ID) 안 '사례' 폴더의 하위 폴더 '외관', '내부전경', '벽면진열'에 있는 사진을 보여 줍니다.
+ * 공개에 동의한 약국 사진만 넣어 주세요. 장면마다 파일 이름순으로 앞 6장까지 보여 줍니다.
+ */
+var CASE_SCENES = ['외관', '내부전경', '벽면진열'];
+
+function getCasePhotos() {
+  var root = folderFromProp_('REF_FOLDER_ID');
+  if (!root) throw new Error('스크립트 속성에 REF_FOLDER_ID가 없습니다.');
+  var it = root.getFoldersByName('사례');
+  if (!it.hasNext()) return { scenes: CASE_SCENES.map(function (n) { return { name: n, photos: [] }; }) };
+  var caseRoot = it.next();
+  return {
+    scenes: CASE_SCENES.map(function (name) {
+      var sub = caseRoot.getFoldersByName(name), photos = [];
+      if (sub.hasNext()) {
+        var files = [], fi = sub.next().getFiles();
+        while (fi.hasNext()) {
+          var f = fi.next();
+          if (/^image\/(jpeg|png|webp)$/.test(f.getMimeType())) files.push(f);
+        }
+        files.sort(function (a, b) { return a.getName() < b.getName() ? -1 : 1; });
+        files.slice(0, 6).forEach(function (f) {
+          var b = thumbBlob_(f, 1200);
+          photos.push({ src: 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()) });
+        });
+      }
+      return { name: name, photos: photos };
+    })
+  };
+}
+
+/** 드라이브 썸네일로 긴 변을 줄여 가져옴 (실패하면 4MB 이하 원본) */
+function thumbBlob_(file, w) {
+  try {
+    var r = UrlFetchApp.fetch('https://drive.google.com/thumbnail?sz=w' + w + '&id=' + file.getId(), {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    var h = r.getHeaders(), type = String(h['Content-Type'] || h['content-type'] || '');
+    if (r.getResponseCode() === 200 && type.indexOf('image/') === 0) return r.getBlob();
+  } catch (e) {}
+  if (file.getSize() <= 4 * 1024 * 1024) return file.getBlob();
+  throw new Error('사례 사진 "' + file.getName() + '"이 너무 큽니다. 긴 변 2000픽셀 이하로 줄여 주세요.');
+}
+
+/** 요약용으로 잠깐 올린 녹음을 보관하지 않도록, 녹음을 임시 폴더에 두고 글로 바꾼 뒤 영구 삭제 */
+function recTemp_() {
+  var root = recFolder_(), it = root.getFoldersByName('_임시');
+  return it.hasNext() ? it.next() : root.createFolder('_임시');
+}
+
+function deleteForever_(file) {
+  try {
+    var r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + file.getId(), {
+      method: 'delete', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    if (r.getResponseCode() === 204 || r.getResponseCode() === 200) return;
+  } catch (e) {}
+  file.setTrashed(true);
+}
+
+/* ===== B1·B2: 조건이 비슷한 휴베이스 약국 사진 (홈페이지 인테리어 갤러리) =====
+ * hubasepharmacy.co.kr 인테리어 갤러리(이미 공개된 시공 사례)를 읽어 약국명, 지역, 평수, 사진 주소 목록을 만듭니다.
+ * 상담 약국과 비슷한 사례는 평수만으로 고릅니다 (같은 평수 구간 → 평수 차이가 작은 순).
+ * 목록은 기준 사진 폴더에 gallery_catalog.json으로 저장하고 7일마다 새로 읽습니다.
+ * 매출 정보는 붙이지 않습니다 (원칙: 약국명과 매출을 함께 보여 주지 않음).
+ */
+var GALLERY_BASE = 'https://hubasepharmacy.co.kr';
+var GALLERY_LIST = GALLERY_BASE + '/bbs/board.php?bo_table=galley';
+
+function getSimilarCases(cond) {
+  cond = cond || {};
+  var cat = loadGalleryCatalog_(false);
+  var band = cond.band && BANDS.indexOf(cond.band) >= 0 ? cond.band : pyBand_(cond.pyeong);
+  var py = parseFloat(cond.pyeong);
+  if (!(py > 0) && band) py = BAND_MID[band];
+  var scored = cat.items.map(function (it) {
+    var d = band && it.band ? Math.abs(BANDS.indexOf(it.band) - BANDS.indexOf(band)) : 99;
+    var gap = py > 0 && it.pyeong ? Math.abs(it.pyeong - py) : 999;
+    return { it: it, d: d, gap: gap, same: d === 0 };
+  });
+  scored.sort(function (a, b) { return a.d - b.d || a.gap - b.gap || b.it.id - a.it.id; });
+  return {
+    updated: cat.updated,
+    band: band || '',
+    items: scored.slice(0, 6).map(function (x) {
+      return { name: x.it.name, region: x.it.region, pyeong: x.it.pyeong, band: x.it.band, images: x.it.images.slice(0, 6), link: x.it.link, why: x.same ? ['평수 비슷'] : [] };
+    })
+  };
+}
+var BAND_MID = { '10평 이하': 8, '11~15평': 13, '16~20평': 18, '21~30평': 25, '31~50평': 40, '50평 초과': 60 };
+
+/** 갤러리 목록을 다시 읽음. Apps Script 편집기에서 직접 실행해도 됩니다 */
+function refreshGalleryCatalog() { return loadGalleryCatalog_(true).items.length; }
+
+function loadGalleryCatalog_(force) {
+  var root = folderFromProp_('REF_FOLDER_ID');
+  if (!root) throw new Error('스크립트 속성에 REF_FOLDER_ID가 없습니다.');
+  var it = root.getFilesByName('gallery_catalog.json'), file = it.hasNext() ? it.next() : null;
+  if (file && !force) {
+    var cached = JSON.parse(file.getBlob().getDataAsString());
+    if (cached.items && cached.items.length && Date.now() - cached.time < 7 * 24 * 3600 * 1000) return cached;
+  }
+  var ids = [], seen = {};
+  for (var page = 1; page <= 10; page++) {
+    var html = fetchText_(GALLERY_LIST + '&page=' + page), re = /wr_id=(\d+)/g, m, added = 0;
+    while ((m = re.exec(html))) { if (!seen[m[1]]) { seen[m[1]] = 1; ids.push(Number(m[1])); added++; } }
+    if (!added) break;
+  }
+  var items = [];
+  ids.forEach(function (id) {
+    try { var x = parseGalleryPost_(id); if (x && x.images.length) items.push(x); } catch (e) {}
+  });
+  if (!items.length) throw new Error('홈페이지 갤러리를 읽지 못했습니다.');
+  var cat = { time: Date.now(), updated: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), items: items };
+  var json = JSON.stringify(cat);
+  if (file) file.setContent(json); else root.createFile('gallery_catalog.json', json, MimeType.PLAIN_TEXT);
+  return cat;
+}
+
+function parseGalleryPost_(id) {
+  var link = GALLERY_LIST + '&wr_id=' + id, html = fetchText_(link);
+  var text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  var title = ((/<title>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || '').replace(/\s+/g, ' ').trim();
+  var name = ((/(?:휴베이스\s*)?([가-힣A-Za-z0-9]+약국)\s*$/.exec(title.split('|').pop().trim()) || [])[1]) ||
+             ((/휴베이스\s*([가-힣A-Za-z0-9]+약국)/.exec(text) || [])[1]) || ('사례 ' + id);
+  var region = ((/이 사례는\s*(.+?)에 있는/.exec(text) || [])[1] || '').trim();
+  if (!region) region = ((/^(.+?)\s*약\s*[\d.]+\s*평/.exec(title) || [])[1] || '').trim();
+  var py = (/약\s*([\d.]+)\s*평/.exec(text) || [])[1];
+  var pyeong = py ? Number(py) : null;
+  var imgs = [], seenImg = {}, re = /(?:https?:\/\/hubasepharmacy\.co\.kr)?(\/data\/editor\/[^"'\s)]+?\.(?:jpe?g|png|webp))/gi, m;
+  while ((m = re.exec(html))) {
+    var path = m[1].replace(/\/thumb-([^/]+?)_\d+x\d+(\.[a-z]+)$/i, '/$1$2');
+    if (!seenImg[path]) { seenImg[path] = 1; imgs.push(GALLERY_BASE + path); }
+  }
+  if (!imgs.length) imgs.push(GALLERY_BASE + '/ax-gall/' + id + '.jpg');
+  var sido = sidoOf_(region);
+  return { id: id, name: name, region: region, sido: sido, group: groupOf_(sido), pyeong: pyeong, band: pyBand_(pyeong), images: imgs, link: link };
+}
+
+function fetchText_(url) {
+  var r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  if (r.getResponseCode() !== 200) throw new Error('읽기 실패 ' + r.getResponseCode() + ': ' + url);
+  return r.getContentText('UTF-8');
+}
+
+var BANDS = ['10평 이하', '11~15평', '16~20평', '21~30평', '31~50평', '50평 초과'];
+function pyBand_(v) {
+  v = parseFloat(v); if (!(v > 0)) return null;
+  return v <= 10 ? BANDS[0] : v <= 15 ? BANDS[1] : v <= 20 ? BANDS[2] : v <= 30 ? BANDS[3] : v <= 50 ? BANDS[4] : BANDS[5];
+}
+
+var SEOUL_GU = '강남 강동 강북 강서 관악 광진 구로 금천 노원 도봉 동대문 동작 마포 서대문 서초 성동 성북 송파 양천 영등포 용산 은평 종로 중랑 잠원 반포 잠실'.split(' ');
+var GG_CITY = '수원 성남 용인 부천 안산 안양 남양주 화성 평택 의정부 시흥 파주 김포 광명 군포 하남 오산 이천 안성 의왕 양주 구리 포천 동두천 과천 여주 고양 분당 일산 기흥'.split(' ');
+function sidoOf_(s) {
+  s = String(s || '');
+  var direct = [['서울', '서울'], ['인천', '인천'], ['부산', '부산'], ['대구', '대구'], ['대전', '대전'], ['울산', '울산'], ['세종', '세종'], ['제주', '제주'],
+    ['경기', '경기'], ['강원', '강원'], ['충청북', '충북'], ['충북', '충북'], ['충청남', '충남'], ['충남', '충남'], ['전라북', '전북'], ['전북', '전북'],
+    ['전라남', '전남'], ['전남', '전남'], ['경상북', '경북'], ['경북', '경북'], ['경상남', '경남'], ['경남', '경남'], ['광주', '광주']];
+  for (var i = 0; i < direct.length; i++) if (s.indexOf(direct[i][0]) === 0) return direct[i][1];
+  for (i = 0; i < SEOUL_GU.length; i++) if (s.indexOf(SEOUL_GU[i]) === 0) return '서울';
+  for (i = 0; i < GG_CITY.length; i++) if (s.indexOf(GG_CITY[i]) === 0) return '경기';
+  for (i = 0; i < direct.length; i++) if (s.indexOf(direct[i][0]) >= 0) return direct[i][1];
+  if (/청주|충주|제천/.test(s)) return '충북';
+  if (/천안|아산|서천|공주|논산/.test(s)) return '충남';
+  if (/경주|포항|구미|안동/.test(s)) return '경북';
+  if (/창원|김해|진주|양산/.test(s)) return '경남';
+  return '';
+}
+function groupOf_(sido) {
+  if (!sido) return '';
+  if (['서울', '경기', '인천'].indexOf(sido) >= 0) return '수도권';
+  if (['부산', '대구', '광주', '대전', '울산', '세종'].indexOf(sido) >= 0) return '광역시';
+  return '기타 지역';
+}
