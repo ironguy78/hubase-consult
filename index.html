@@ -41,6 +41,7 @@ header{background:var(--card);border-bottom:1px solid var(--line);position:stick
 .steps button.on{border-color:var(--red);color:var(--red);font-weight:700}
 .steps button.on b{background:var(--red);color:#fff}
 .steps button.done b{background:var(--ink);color:var(--card)}
+.steps button.skip{opacity:.4;text-decoration:line-through}
 </style>
 <header>
  <div class="top">
@@ -290,18 +291,21 @@ function lookup(){
  return null;
 }
 
-function go(i){
- S.step=Math.max(0,Math.min(5,i));
+const noShot=()=>{const b=branch();return b==='B1'||b==='B2'};
+function go(i,dir){
+ i=Math.max(0,Math.min(5,i));
+ if(i===2&&noShot())i=dir<0?1:3; /* B1·B2는 사진 촬영 단계를 건너뜀 */
+ S.step=i;
  document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hide',+s.dataset.step!==S.step));
- document.querySelectorAll('#steps button').forEach((b,j)=>{b.classList.toggle('on',j===S.step);b.classList.toggle('done',j<S.step)});
+ document.querySelectorAll('#steps button').forEach((b,j)=>{b.classList.toggle('on',j===S.step);b.classList.toggle('done',j<S.step);b.classList.toggle('skip',j===2&&noShot());b.title=j===2&&noShot()?'B1·B2는 현장 촬영이 없습니다':''});
  $('prev').style.visibility=S.step?'visible':'hidden';
  $('next').textContent=S.step===5?'처음으로':'다음';
  ({1:renderInterview,2:renderShots,3:renderSim,4:renderCmp,5:renderSum})[S.step]?.();
  scrollTo({top:0,behavior:'smooth'});
 }
-$('steps').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)};
-$('prev').onclick=()=>go(S.step-1);
-$('next').onclick=()=>go(S.step===5?0:S.step+1);
+$('steps').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i,+b.dataset.i<S.step?-1:1)};
+$('prev').onclick=()=>go(S.step-1,-1);
+$('next').onclick=()=>go(S.step===5?0:S.step+1,1);
 /* ===== 상담 녹음: 시작, 일시 중지, 다시 시작, 끝내기 (파일 하나로 이어 붙음) ===== */
 const R={st:'idle',mr:null,chunks:[],ms:0,t0:0,timer:null,blob:null,name:'',url:'',saved:'',busy:false};
 const fmt=ms=>{const s=Math.floor(ms/1000);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
@@ -473,6 +477,7 @@ $('age').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.age=b.tex
 $('needs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=b.textContent;S.needs.has(t)?S.needs.delete(t):S.needs.add(t);b.classList.toggle('sel',S.needs.has(t))};
 
 function renderInterview(){
+ document.querySelectorAll('#steps button').forEach((b,j)=>{if(j===2){b.classList.toggle('skip',noShot());b.title=noShot()?'B1·B2는 현장 촬영이 없습니다':''}});
  [...$('kind').children].forEach((x,i)=>x.classList.toggle('sel',i===S.kind));
  const br=branch();$('branchTag').textContent=br?'갈래 '+br:'갈래 미정';
  $('siteCard').classList.toggle('hide',br==='B2');
